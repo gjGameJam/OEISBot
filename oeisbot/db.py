@@ -1,4 +1,6 @@
-"""Attempts database (build step 4). SQLite in WAL mode: the harness writes, the dashboard only reads.
+"""Attempts database (build step 4). SQLite in WAL mode: the harness writes, and the dashboard reads, except
+for the three review writes of item 58, Part B (a review's status and note, and its stored live check), which
+go through `set_review_status`, `publish_review` and `set_review_live` like every other write to `reviews`.
 
 One row per attempt; one row per projected term (predicted vs actual cost) so the estimator can be
 checked; review rows track what a human has done with each success so nothing is submitted twice.
@@ -9,7 +11,7 @@ import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import config, guard
@@ -17,7 +19,9 @@ from . import config, guard
 # 2 since 2026-09-21: `predictions` gained the cost fit's own statistics. Advisory only -- nothing reads
 # it, and `connect` writes it with INSERT OR IGNORE, so an existing database keeps whatever it has unless
 # a migration sets it (the one-off backfill did).
-SCHEMA_VERSION = 2
+# 3 since 2026-11-25 (item 58, Part B): `reviews` gained three live-check columns and the status
+# `published`. An existing database gets both, and this number, from `scripts/migrate_reviews_partB.py`.
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -123,10 +127,13 @@ CREATE TABLE IF NOT EXISTS reviews (
     artifact_path   TEXT NOT NULL,
     first_new_index INTEGER NOT NULL,
     last_new_index  INTEGER NOT NULL,
-    status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewing', 'submitted', 'rejected')),
+    status          TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewing', 'submitted', 'rejected', 'published')),
     note            TEXT,
     created_at      TEXT NOT NULL,
-    updated_at      TEXT NOT NULL
+    updated_at      TEXT NOT NULL,
+    live_checked_at TEXT,
+    live_state      TEXT CHECK (live_state IS NULL OR live_state IN ('still_new', 'partly_live', 'live', 'disagrees')),
+    live_last_index INTEGER
 );
 CREATE INDEX IF NOT EXISTS reviews_a ON reviews(a_number);
 
@@ -159,6 +166,19 @@ CREATE TABLE IF NOT EXISTS pick_snapshot_rows (
 """
 
 OPEN_REVIEW_STATUSES = ("new", "reviewing", "submitted")
+# Every status a review can have. `published` (item 58, Part B) closes a review whose terms are on
+# oeis.org, whoever put them there: it is not open, so the sequence returns to the draw and a later win
+# may open a new review, and it is not `rejected`, which refuses every later review for the sequence.
+# Every reader of a status names the statuses it means, so a fifth one is outside all of them by
+# construction: that is why this is a status and not a `closed_at` column (data/item58/partB.md).
+REVIEW_STATUSES = (*OPEN_REVIEW_STATUSES, "rejected", "published")
+LIVE_STATES = ("still_new", "partly_live", "live", "disagrees")
+# The columns item 58, Part B added to `reviews`, and the status its CHECK gained. A database made before
+# that has neither until `scripts/migrate_reviews_partB.py` is run on it, once, by hand: `connect` never
+# alters a table (`CREATE TABLE IF NOT EXISTS` is a no-op on one that exists, and the first writer to
+# connect after an upgrade could be the daemon at 22:00, with no backup taken). Code that needs them asks
+# `reviews_migrated` first.
+REVIEW_LIVE_COLUMNS = ("live_checked_at", "live_state", "live_last_index")
 # failures that will repeat identically if the same program is run again on the same known terms
 DETERMINISTIC_FAILURES = ("wrong_term", "bad_index", "protocol", "crash", "incomplete")
 # a verified run that used its whole extension without a new term is a dead end only if it had the CPU:
@@ -450,18 +470,192 @@ def open_review(conn: sqlite3.Connection, a_number: str) -> sqlite3.Row | None:
         ORDER BY id DESC LIMIT 1""", (a_number, *OPEN_REVIEW_STATUSES)).fetchone()
 
 
-def set_review_status(conn: sqlite3.Connection, review_id: int, status: str, note: str | None = None) -> None:
-    row = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
-    if row is None:
-        raise KeyError(f"no review {review_id}")
-    if status == "submitted":
-        other = conn.execute("SELECT id FROM reviews WHERE a_number = ? AND status = 'submitted' AND id != ?",
-                             (row["a_number"], review_id)).fetchone()
-        if other:
-            raise ValueError(f"{row['a_number']} already has a submitted review (#{other['id']}); not marking twice")
-    with conn:
+class MoveRefused(ValueError):
+    """A review is not at a status from which the caller may move it (`set_review_status(only_from=...)`)."""
+
+
+LIVE_ANSWER_KEEPS = timedelta(days=1)        # how old a stored `live` answer may be and still close a review
+
+
+class NotMigrated(RuntimeError):
+    """This database's `reviews` table predates item 58, Part B (no live-check columns, no `published`
+    status). Run `scripts/migrate_reviews_partB.py` once, by hand, with no daemon running."""
+
+    def __init__(self) -> None:
+        super().__init__("the reviews table has not been migrated for the live check and the `published` "
+                         "status: run `python scripts/migrate_reviews_partB.py` once (see docs/operations.md)")
+
+
+def reviews_migrated(conn: sqlite3.Connection) -> bool:
+    """Whether `reviews` has the live-check columns and accepts `published`. Reads only, so a read-only
+    connection can ask."""
+    columns = {r[1] for r in conn.execute("PRAGMA table_info(reviews)")}
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'reviews'").fetchone()
+    return set(REVIEW_LIVE_COLUMNS) <= columns and row is not None and "'published'" in (row[0] or "")
+
+
+def _immediately(conn: sqlite3.Connection):
+    """`BEGIN IMMEDIATE`, as a context manager that commits or rolls back: the write lock is taken before
+    the read that decides the write, so two writers cannot both pass a check-then-act.
+
+    A caller already inside a transaction keeps it. The body then runs in a savepoint: a refusal undoes
+    the body and nothing the caller did before it, and success commits the caller's transaction with it,
+    as `with conn:` did here before."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def held():
+        nested = conn.in_transaction
+        conn.execute("SAVEPOINT review_write" if nested else "BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            if nested:
+                conn.execute("ROLLBACK TO review_write")
+                conn.execute("RELEASE review_write")
+            else:
+                conn.rollback()
+            raise
+        if nested:
+            conn.execute("RELEASE review_write")
+        conn.commit()
+    return held()
+
+
+def set_review_status(conn: sqlite3.Connection, review_id: int, status: str, note: str | None = None, *,
+                      only_from: tuple[str, ...] | None = None, append_note: bool = False) -> None:
+    """Move a review to `status`. A `KeyError` for no such review, a `ValueError` for a status that is not
+    one, for a second `submitted` review of one sequence, and `NotMigrated` for `published` on a database
+    whose table cannot hold it yet. The read and the write are one transaction.
+
+    `only_from` narrows what may be moved: the review must be at one of those statuses now, or the move
+    is refused (`MoveRefused`, a `ValueError`). The command line passes nothing, because a person at a
+    console may reopen anything; the dashboard passes the few moves its page is allowed
+    (`dashboard.app.PAGE_MOVES`), and the check is in here so that it and the write cannot be separated
+    by another writer.
+
+    `append_note` adds `note` under the note there is, where the default replaces it. The page appends:
+    its first note says how the independent check was done, and the next mark must not erase that. The
+    command line replaces, as it always has."""
+    if status not in REVIEW_STATUSES:
+        raise ValueError(f"{status!r} is not a review status ({', '.join(REVIEW_STATUSES)})")
+    if status == "published" and not reviews_migrated(conn):
+        raise NotMigrated()
+    with _immediately(conn):
+        row = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no review {review_id}")
+        if only_from is not None and row["status"] not in only_from:
+            raise MoveRefused(f"review #{review_id} is `{row['status']}`; it is moved to `{status}` only from "
+                             f"{' or '.join(f'`{s}`' for s in only_from)}")
+        if status == "submitted":
+            other = conn.execute("SELECT id FROM reviews WHERE a_number = ? AND status = 'submitted' AND id != ?",
+                                 (row["a_number"], review_id)).fetchone()
+            if other:
+                raise ValueError(f"{row['a_number']} already has a submitted review (#{other['id']}); not marking twice")
+        if append_note and note and row["note"]:
+            note = f"{row['note']}\n{note}"
         conn.execute("UPDATE reviews SET status = ?, note = COALESCE(?, note), updated_at = ? WHERE id = ?",
                      (status, note, now(), review_id))
+
+
+def set_review_live(conn: sqlite3.Connection, review_id: int, state: str, last_index: int | None) -> None:
+    """Store a live check's answer (oeisbot.livecheck) on a review: the one writer of the three live
+    columns. `updated_at` does not move: it says when a person last decided something about the review,
+    and a check is not a decision."""
+    if state not in LIVE_STATES:
+        raise ValueError(f"{state!r} is not a live state ({', '.join(LIVE_STATES)})")
+    if last_index is not None and (not isinstance(last_index, int) or isinstance(last_index, bool)):
+        raise ValueError(f"{last_index!r} is not an index")
+    if state == "live" and last_index is None:
+        raise ValueError("a `live` answer names the last live index")
+    if not reviews_migrated(conn):
+        raise NotMigrated()
+    with _immediately(conn):
+        done = conn.execute("UPDATE reviews SET live_checked_at = ?, live_state = ?, live_last_index = ? WHERE id = ?",
+                            (now(), state, last_index, review_id)).rowcount
+        if not done:
+            raise KeyError(f"no review {review_id}")
+
+
+def mirror_last_index(conn: sqlite3.Connection, a_number: str) -> int | None:
+    """The last index the local mirror knows for an entry (DATA, or its b-file when fetched); None when
+    the entry is not in the table."""
+    row = conn.execute("SELECT offset, data_terms, bfile_last_index FROM sequences WHERE a_number = ?",
+                       (a_number,)).fetchone()
+    if row is None or not isinstance(row["offset"], int) or not isinstance(row["data_terms"], int):
+        return None
+    last = row["offset"] + row["data_terms"] - 1
+    return max(last, row["bfile_last_index"]) if isinstance(row["bfile_last_index"], int) else last
+
+
+def mirror_behind(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    """The plain form of `publish_review`'s last condition, from the `sequences` table alone: why the
+    review cannot be closed yet, or None. An entry that is not in the table, or no longer carries `more`
+    there, is not drawn, so there is nothing to wait for. `oeisbot.livecheck.mirror_behind` asks the same
+    question the way an attempt would read its known terms, and is what the command line and the
+    dashboard pass in; this one is the default for a caller that has only the database."""
+    seq = conn.execute("SELECT in_more FROM sequences WHERE a_number = ?", (row["a_number"],)).fetchone()
+    if seq is None or not seq["in_more"]:
+        return None
+    last = mirror_last_index(conn, row["a_number"])
+    if last is not None and last >= row["last_new_index"]:
+        return None
+    return (f"the local mirror does not have a({row['last_new_index']}) of {row['a_number']} yet "
+            f"(it ends at a({last})); close this review after the next sync")
+
+
+def live_answer_age(row: sqlite3.Row) -> timedelta | None:
+    """How long ago a review's live check was stored; None when it never was or the time cannot be read."""
+    try:
+        when = datetime.fromisoformat(row["live_checked_at"])
+    except (TypeError, ValueError):
+        return None
+    return datetime.now(timezone.utc) - (when if when.tzinfo else when.replace(tzinfo=timezone.utc))
+
+
+def publish_review(conn: sqlite3.Connection, review_id: int, behind=mirror_behind, note: str | None = None) -> None:
+    """Close a review whose terms are on oeis.org: status `published`. Refused (`ValueError`) unless
+
+    * its stored live check says `live`, and said so within the last day (`LIVE_ANSWER_KEEPS`): the
+      check is what saw the terms, and nothing else here did. A check that fails stores nothing and so
+      leaves the old answer standing, and an entry can be corrected; an answer of weeks ago is not what
+      a review is closed on. "Check again, then close";
+    * it is `new`, `reviewing` or `submitted`: a `rejected` review is reopened by a person first;
+    * the local mirror already holds its last new term (`behind`, which answers with the reason or
+      None). A `published` review no longer keeps its sequence out of the draw, and until a sync brings
+      the terms into the mirror the sequence would be drawn with its old known terms, run for as long
+      as it took the first time, and find the same terms again ("after the next sync"). An entry that
+      has left `more` is not drawn, and is not made to wait.
+
+    The status it had goes into the note, so the row still says whether the user had submitted it or
+    someone else got there first; `note`, when given, is added after it. One transaction, the note
+    included (until 2026-11-25 the command line wrote the note in a second one)."""
+    if not reviews_migrated(conn):
+        raise NotMigrated()
+    with _immediately(conn):
+        row = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        if row is None:
+            raise KeyError(f"no review {review_id}")
+        if row["status"] not in OPEN_REVIEW_STATUSES:
+            raise ValueError(f"review #{review_id} is `{row['status']}`; only a new, reviewing or submitted "
+                             "review is closed as published")
+        if row["live_state"] != "live":
+            raise ValueError(f"review #{review_id}'s last live check says `{row['live_state'] or 'not checked'}`, "
+                             "not `live`; check again once the terms are on oeis.org")
+        age = live_answer_age(row)
+        if age is None or age > LIVE_ANSWER_KEEPS or age < -timedelta(minutes=5):
+            raise ValueError(f"review #{review_id}'s `live` answer is "
+                             + ("of no readable date" if age is None else "more than a day old" if age > LIVE_ANSWER_KEEPS
+                                else "dated in the future")
+                             + "; check again, then close")
+        why_not = behind(conn, row)
+        if why_not:
+            raise ValueError(why_not)
+        was = f"published (was {row['status']})"
+        lines = [row["note"], was, note]        # what was there, what it was, and what the person adds now
+        conn.execute("UPDATE reviews SET status = 'published', note = ?, updated_at = ? WHERE id = ?",
+                     ("\n".join(line for line in lines if line), now(), review_id))
 
 
 # ------------------------------------------------------------------ sequences

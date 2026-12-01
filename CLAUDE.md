@@ -5,9 +5,10 @@ Guidance for coding agents working in this repository.
 **Start here:** `docs/status.md` has the current state, decisions made with the user, open offers and
 next steps. Read it before doing anything, and update it before ending a working session. The user
 commits the work themselves; do not commit or push unless asked. **The resume point is its first
-section, "Resume here (2026-11-23)"**: what is built and uncommitted, what must not be done unasked,
-the user's own next steps in order with the command for each, Part B's decisions, where the record
-is, and the read-only commands that check the state on arrival. Read that section first.
+section, "Resume here (2026-11-25)"**: what is committed, what the user did on 2026-11-25 (a sync, the
+scheduled task, arming, one watched run), what must not be done unasked, what remains for the user in
+order with the command for each, Part B's decisions, where the record is, and the read-only commands
+that check the state on arrival. Read that section first.
 
 **Waiting on the user (2026-09-28), one review.** The project's first win, A385331 a(25)..a(42), sits in
 `artifacts/A385331/attempt-139/` with an open `reviews` row at status `new` (`oeisbot review list`).
@@ -23,28 +24,72 @@ commit `a6ae951`, pushed, and `origin/main`** (2026-11-18, on the user's "Commit
 the push). **Item 56 (the dashboard
 defect sweep, 2026-11-17 and 18) is commit `31d5b7e`, pushed, and `origin/main`** (2026-11-18, on the user's
 "Commit and push first"; the evidence is in `data/item56/`). **Item 57 (the tie-up of the open roadmap items,
-2026-11-18) is built, audited and uncommitted** (`git status` lists it; the evidence is in `data/item57/`).
-**Item 58, Part A (`oeisbot daemon`: sessions unattended in a nightly window, with the writers' lock, the
-stop hooks and three selection-rule changes; 2026-11-22 and 23) is built, reviewed slice by slice and
-uncommitted on top of it** (evidence in `data/item58/`, `final_audit.md` and then `safeguards.md` last; reference in `docs/daemon.md`),
-**with its section F, the safeguards the user asked for on 2026-11-23** (arming, `oeisbot/guard.py`, the harness's own check); 903 tests
-pass with both items in the tree (whole suite run 2026-11-23, the 3 documentation guards included). Anything built after a commit still waits for its own request.
+2026-11-18; evidence in `data/item57/`) and item 58, Part A (`oeisbot daemon`: sessions unattended in a
+nightly window, with the writers' lock, the stop hooks and three selection-rule changes; 2026-11-22 and 23;
+evidence in `data/item58/`, `final_audit.md` and then `safeguards.md` last; reference in `docs/daemon.md`),
+with its section F, the safeguards the user asked for on 2026-11-23** (arming, `oeisbot/guard.py`, the
+harness's own check), **are one commit, `11f027e`, pushed, and `origin/main`** (2026-11-25, 53 files, on the
+user's "commit items 57 and 58" and then "push"; `git log -1 --oneline` and `git rev-parse --short
+origin/main` both gave `11f027e` that day). They were built, reviewed and uncommitted until then. 903 tests
+passed with both items in the tree (whole suite run 2026-11-23, the 3 documentation guards included; not
+re-run for the commit's documentation pass). Anything built after a commit still waits for its own request:
+**Part B of item 58, the dashboard's "To submit" page, was started on 2026-11-25, and ALL FOUR slices
+were built and reviewed that day, the three Python ones mutation-checked on a copy. NOTHING OF PART B
+IS COMMITTED.** Slice 3 is the dashboard's first writes, three POST routes that each change one
+`reviews` row (`oeisbot/dashboard/app.py`); slice 4 is the page (`dashboard/src/submit.ts`,
+`dashboard/src/submitview.tsx`). **The user is being asked two things: the migration, and whether to
+commit Part B.** Slice 1 is the "To submit" card's contents, read-only
+(`oeisbot/submission.py`, two GET endpoints in `oeisbot/dashboard/app.py`, `tests/test_submission.py`).
+Slice 2 is the stored live check: `oeisbot/livecheck.py`, a fifth review status `published` and three
+live columns in `oeisbot/db.py`, the one-time migration `scripts/migrate_reviews_partB.py`, a step in
+the daemon's night, `oeisbot review check ID`, the checked close `oeisbot review set ID published`, and
+the card's live fields (`tests/test_livecheck.py`, `tests/test_reviews_partB.py`). **THE REAL DATABASE IS NOT MIGRATED: the migration has not been run and the user has not said to run
+it. It is the user's
+to run, once, by day, with no daemon running (`.venv\Scripts\python scripts\migrate_reviews_partB.py`);
+never run it on the real database yourself.** Until then the nightly live check is skipped with one
+warning, `review check` and `review set ID published` are refused (`db.NotMigrated`), the card has no
+live answer, the page's Check now is disabled and its `check` and `publish` requests answer 409, and
+everything that worked before works as before. **The daemon is armed and its first unattended night is
+2026-11-25 at 22:00, on this working tree and the old table.** **The user has no OEIS name set**
+(`data/oeis_name.txt` is absent), so the page's two signed lines are locked; **review #1 is still
+`new` and unsubmitted.** **The dashboard server on 127.0.0.1:8765 was restarted on the final code that
+day by the session that built the page; it is that session's background process and stops when that
+session ends.** Uncommitted with the slices: a
+`--status` fix in `oeisbot/daemon.py` and two tests that had been reading the real project. **1447
+tests** are collected with all of that in the tree (2026-11-25, `python -m pytest --collect-only -q -p
+no:cacheprovider`; the whole-suite result is in `docs/status.md`, "What is committed, and what is in
+progress"), and 122 node tests are written (`test(` at line starts in `dashboard/test/*.test.ts`). The
+state, slice by slice, is in `docs/status.md`, "What comes next in the build"; the
+records are `data/item58/partB-slice1.md` to `partB-slice4.md`.
 
-**Item 58: what is and is not done (2026-11-23).** The user asked for the project to run continuously
+**Item 58: what is and is not done (2026-11-25).** The user asked for the project to run continuously
 and for submission to be automated, then ruled automated submission out ("It is against policy for
 automated submissions and programs you do not understand"): **invariant 1, "Nothing submits", is
 unchanged, and nothing may automate a submission.** Decided by the user: sync-driven picks and a budget
 ladder, no model pool; idle hours only, window 22:00 to 08:00, the task may wake the machine; the daemon
-first (Part A, built), then a dashboard "To submit" page (**Part B, decided and NOT built**: narrow
-writes for review status, a Submit button that only opens oeis.org beside copy buttons, the user closes
-reviews; plan in `data/item58/plan.md`). **Not done, and not to be done unasked:** the daemon has never
-been run against the real project **and is NOT ARMED** (a start does nothing until the user runs
-`oeisbot daemon --arm`); `oeisbot sync` has not been run since 2026-09-17 and should be run
-once by hand, by the user, before the first unattended night; the scheduled task has not been imported
-(`oeisbot daemon --task-xml FILE` only writes the definition; **nothing in the project registers a scheduled task, and
-you must not either**); the dashboard's daemon line has not been seen in a browser; the user has no
-OEIS account name yet (their TODO). Do not start the daemon, a sync or a session on your own initiative.
-The user's steps in order, with commands, are in `docs/status.md`, "The user's next steps, in order".
+first (Part A, built and committed), then a dashboard "To submit" page (**Part B: the user decided on
+2026-11-25 that it is to be started now; all four slices built that day, uncommitted**: narrow
+writes for review status, two links that only open oeis.org beside copy buttons, the user closes
+reviews; plan in `data/item58/plan.md`). **Done by the user on 2026-11-25, each by their own hand:** one
+`oeisbot sync` with the pull (the first since 2026-09-17; the mirror is now `be2f360122`, 27,083
+candidates, pick snapshot #2); the scheduled task written and imported (`schtasks /query /tn "OEISBot
+daemon"` shows it `Ready`, daily at 22:00, `Interactive only`; `oeisbot daemon --task-xml FILE` only
+writes the definition, **nothing in the project registers a scheduled task, and you must not either**;
+`oeisbot-daemon.xml` at the root is that definition, untracked and deliberately left out of git);
+**the daemon ARMED** (`data/daemon/armed`, written 2026-11-25 11:28 local time), so **the task's start at
+22:00 runs a real night, the first on 2026-11-25, and it runs the working tree as it stands at that hour,
+committed or not** (the task starts `pythonw -m oeisbot.cli` in the project root: do not leave
+`oeisbot/` half-edited or broken overnight); and one watched foreground run with `--window
+11:00-12:00`, which was ended during its sync by a second Ctrl-C before any session started (no attempt
+row, still 280; **the `interrupted` row that run was meant to show has not been seen**; the account is in
+`docs/status.md`, "What the user did on 2026-11-25"). The dashboard server was restarted the same day on the
+user's "go for it", and the daemon line seen in a browser in its "not armed" wording only; it was
+restarted again later that day, on Part B's final code, by the session that built the page. **Still not
+done:** a session by the daemon on the real project (none has run yet); `tests/test_sandbox.py` under the
+scheduled task (plan A5); the user has no OEIS account name yet (their TODO). Do not start the daemon, a
+sync or a session on your own initiative; arming and disarming stay the user's alone.
+What remains for the user, in order, with commands, is in `docs/status.md`, "The user's next steps, in
+order".
 
 **The safeguards (item 58, section F, 2026-11-23): what binds.** They exist because tests of item 58
 reached the real project three times in two days (a real `git fetch`; a real `data/daemon/stop`
@@ -57,22 +102,161 @@ delete `PYTEST_CURRENT_TEST` or `OEISBOT_UNDER_TEST` from the environment or rep
 `guard.REAL_DIRS` (only `tests/test_guard.py` may, to test the guard). **A test of a safeguard is
 never aimed at the real project**: declare a temporary directory real and point every path there
 (`test_guard.py`'s `fake_real`), stub the dangerous step first where there is no path to redirect,
-and always give `real_connect` a path. **A new write under `data/` or `artifacts/` gets a
-`guard.refuse_if_real` call before it** (15 today; table in `docs/development.md`, "The product's own
+and always give `real_connect` a path. **Never call `monkeypatch.undo()` in a test**: it takes back
+every patch made through the fixture, the wall in `tests/conftest.py` and every fixture's redirect of
+the paths included, and the rest of the test then runs against the real project. **And a test never
+asserts on the real project's state** (that a real file exists, or does not; what the real `--status`
+says): compare before and after if the point is that the test did not change it. Both are binding
+since 2026-11-25, when two tests that broke these (`test_an_unarmed_start_does_nothing_at_all` in
+`tests/test_daemon.py`, `test_the_daemons_own_files_are_not_the_real_ones` in
+`tests/test_isolation.py`) failed the day the user armed the daemon; a patch that must end before the
+test does goes in `with pytest.MonkeyPatch.context() as m:`. **A new write under `data/` or `artifacts/` gets a
+`guard.refuse_if_real` call before it** (15 in `oeisbot/` today, and a sixteenth in
+`scripts/migrate_reviews_partB.py` since 2026-11-25; table in `docs/development.md`, "The product's own
 guard"). **In any experiment script set `OEISBOT_UNDER_TEST=1` and a fresh `OEISBOT_HOME` before
 importing `oeisbot`.** **`data/item58/mutate.py` runs alone and only when the user asks**: it changes
 the working tree, stops if the real project changes, and if killed leaves `MUTANT_IN_TREE.json` at the
 root, which stops pytest, the harness and the daemon until the file it names is restored from its
 `.orig` copy. **After any agent, harness or mutation run, verify the real project by looking**
-(read-only): the database's size, time and counts (6,791,168 bytes, 2026-10-13 21:30, no `-wal` or an empty one;
-280 attempts, 12 sessions, 3 reviews, 456 predictions, 1 snapshot), no `data/daemon/` and no
-`data/writer.lock` (until the user creates them), no `*.lock` in `data/oeisdata/.git`, no
-`MUTANT_IN_TREE.json`; the commands are in `docs/status.md`, "Checking the state on arrival". What
+(read-only): the database's size, time and counts (on 2026-11-25, after the user's sync and before the
+first night: 7,008,256 bytes, 2026-11-25 11:15 local time, no `-wal` or an empty one;
+280 attempts, 12 sessions, 3 reviews, 456 predictions, 2 snapshots; `ls -l` and a read-only query,
+that day), `data/daemon/` (it exists since 2026-11-25: `armed`, `heartbeat.json`, a log per day, and a
+leftover `stop` the next start removes) and `data/writer.lock` (it exists, 0 bytes; a lock nobody holds
+is the normal state), no `*.lock` in `data/oeisdata/.git`, no
+`MUTANT_IN_TREE.json`; the commands are in `docs/status.md`, "Checking the state on arrival". **From the
+first night the armed daemon runs (the task fires at 22:00, first on 2026-11-25) the database changes every
+night**, so that size, time and those counts are only a baseline until then: afterwards compare against
+what the night's log in `data/daemon/` and `oeisbot daemon --status` say ran, and take a fresh reading
+before your own agent or harness run so there is something to compare with after it. Until 2026-11-25 the
+figures were 6,791,168 bytes, 2026-10-13 21:30, 1 snapshot, and neither `data/daemon/` nor
+`data/writer.lock` existed. What
 the safeguards do not cover: `docs/known-limitations.md`, "The safeguards against reaching the real
 project". All four mutation sets were run clean on 2026-11-23 under the harness as it now is (29, 16,
 107 and 44 mutants, 196, none surviving; `data/item58/mutation_slice1.txt` to `4`). **The one snapshot
 that holds everything, the 14 untracked files included, is `refs/item58/complete`** (check it with
-`git for-each-ref refs/item58/complete`); the older `refs/item58/*` hold tracked files only.
+`git for-each-ref refs/item58/complete`); the older `refs/item58/*` hold tracked files only. Since
+2026-11-25 all of it is in commit `11f027e` and on `origin/main`, so those refs are no longer the only
+copy of anything; the seven are still there (`git for-each-ref refs/item58`), local and never pushed.
+
+**After item 58 Part B slice 1 (2026-11-25): what binds.** `oeisbot/submission.py` assembles the "To
+submit" card for one review, and its docstring's three rules hold: **the artifact folder is read once**
+(`assemble` returns the card and the terms it checked, the download is made from those terms, and the
+card carries each download's SHA-256, which the endpoint takes back as `expect`); **a term is never
+turned into a number** (checked as one canonical decimal integer, then carried as text; the caps are
+`MAX_BFILE_BYTES`, `MAX_VALUE_DIGITS`, `MAX_INDEX_DIGITS`, `MAX_PROGRAM_BYTES` and
+`MAX_NEW_TERMS_SHOWN`); **text from an entry, a model or a hand-edited row goes through `visible`
+before it is put into a sentence**. A flag never disables anything and a block empties the card of
+every line and download: do not turn one into the other without a reviewer's reason (the stale-result
+check was made a block on purpose). **A new block or flag needs a test in `tests/test_submission.py`.**
+**`submission.py` must never import anything that can make a request**: two tests pin it
+(`test_nothing_in_the_module_can_make_a_request` lists its imports exactly,
+`test_importing_the_module_loads_nothing_that_talks_to_a_network` asks a fresh interpreter), and the
+live check of slice 2 therefore lives in a module of its own (`oeisbot/livecheck.py`, which imports
+`submission` and not the other way round). The two endpoints are GETs that open
+read-only connections; **slices 1 and 2 left the dashboard's read-only invariant as it was, and slice 3
+reworded it** (three writes; the paragraph on slices 3 and 4 below). **Mutation checks for Part B run on a copy of the code, `data/item58/mutate_partB.py`, never
+`data/item58/mutate.py` while the daemon is armed.** **The 22:00 rule: the scheduled task runs the
+working tree, so the tree is green before 22:00 and no night-path file is left half-edited** (`cli.py`,
+`db.py`, `attempt.py`, `daemon.py`, `select.py`, `verify.py`, `config.py`, `lock.py`, `guard.py`,
+`ingest/*`, `artifact.py`; since slice 2 a night also imports `livecheck.py` and, through it,
+`submission.py`). **Slice 2 is built, and its one-time hand migration of the real `reviews` table (a
+fifth status `published` and three live-check columns, by the plan's critic) is NOT done: by day,
+daemon not running, run by the user, who is being asked and has not said to run it** (next paragraph).
+`data/oeis_name.txt` (first
+line, UTF-8) is the user's to write; absent, the lines carry `Your Name` and the page keeps their Copy buttons locked. A dashboard server
+must be restarted to serve code newer than itself. What the slice leaves open is in
+`docs/known-limitations.md`, "The "To submit" card".
+
+**After item 58 Part B slice 2 (2026-11-25): what binds.** All of it is from the code as it stands,
+uncommitted. **`db.connect()` never alters a table**: `CREATE TABLE IF NOT EXISTS` is a no-op on one
+that exists, and the first writer to connect after an upgrade could be the daemon at 22:00 with no
+backup. So a database from before this slice keeps its old `reviews` table until the migration is run,
+and **code that needs the new columns or the status `published` asks `db.reviews_migrated(conn)` first**
+and raises or reports `db.NotMigrated` when the answer is no; do not write code that assumes the
+columns are there. **Never run `scripts/migrate_reviews_partB.py` on the real database yourself**, with
+or without `--db`: it is the user's, once, by day, with no daemon running, like arming; on 2026-11-25
+it has not been run and the user has not said to run it (`ls data/oeisbot-before-partB.sqlite3` finds no
+file, and that backup is what every real run writes first). **`published` is a status, not a "closed
+at" column, so that every reader that enumerates statuses excludes it without being edited**
+(`db.OPEN_REVIEW_STATUSES`, `db.open_review`, the one-submitted rule, `select.candidates`, the
+daemon's waiting count): a `published` review keeps nothing out of the draw and refuses nothing, and
+**a new reader of review statuses must enumerate the ones it means too**, never test "not rejected".
+**The daemon never moves a review's status**: `Daemon.check_reviews` stores what it saw
+(`db.set_review_live`) and nothing else, one try per open review per start, and nothing in it may end
+a night (every failure is a warning); closing a review stays the user's, by `oeisbot review set ID
+published`. **`livecheck.fetch` is strict on purpose and must not be relaxed to "no b-file means still
+new"**: a b-file response that is not the whole b-file (a 404, a page, an empty or cut-off body, a
+malformed line, a file ending before DATA does) is `livecheck.Unreadable` and stores nothing, because
+read as "no b-file" it made the answer `still_new`, the one wrong answer that invites submitting
+published terms (the slice's blocker;
+`test_a_bfile_response_that_is_not_the_whole_bfile_is_unreadable_and_never_still_new`). **`attempt.recheck`
+is left alone and is not reused**; one test holds the two to the same answer
+(`test_recheck_and_the_live_check_agree_on_whether_the_terms_are_new` in `tests/test_livecheck.py`), so
+change neither without it. **`review` stays out of `cli.LOCKED`**: `review check` contacts oeis.org
+and takes `lock.writer` inside its own handler (`cli._review_check`), so that `review list` and
+`review set` go on working while a daemon runs; a new writer subcommand under an unlocked command
+does the same and gets its own test, because `tests/test_lock.py` sees top-level commands only.
+**A write to `reviews` goes through `db.set_review_status`, `db.set_review_live` or
+`db.publish_review`** (and `_insert_review` for a new row): each is one `BEGIN IMMEDIATE` transaction
+(`db._immediately`; a savepoint inside a caller's transaction), `set_review_live` is the one writer of
+the three live columns and never moves `updated_at`, and `publish_review` is the checked close (stored
+state `live`, since slice 3 no more than a day old, an open status, and a gate; the command and the
+dashboard's `publish` endpoint both pass `livecheck.mirror_behind`). **Since slice 3 every write to
+`reviews` follows that rule**: the one that did not, `cli.cmd_review` appending the `--note` of a
+checked close with its own `UPDATE`, is gone (`publish_review` takes `note` and writes it in the
+close's transaction); do not add an `UPDATE reviews` anywhere else. `oeisbot review set ID published --force` is the
+hand override through the plain status write and skips the conditions. **On a migrated database the
+card of an open review is blocked until a check was stored within the last day** (`live_fresh`,
+decided in `submission.assemble`, not in the page); on an unmigrated one it is not (`live_available`
+false). **Mutation checks for this slice ran on a copy** (`data/item58/mutate_partB.py slice2a` and
+`slice2b`, 74 and 64 mutants, none surviving in the final runs by the result files' last lines on
+2026-11-25); the harness hashes `oeisbot/`, `tests/` and `scripts/`, so nothing edits those while it
+runs. **Nothing of the slice has run against the real database yet; one live check has been made against
+the real oeis.org, on a scratch copy** (the browser pass of slice 4, 13:54 local time on 2026-11-25:
+`still_new` for A385331, stored in the copy only). What it
+leaves open is in `docs/known-limitations.md`, "The stored live check".
+
+**After item 58 Part B slices 3 and 4 (2026-11-25): what binds.** All of it is from the code as it
+stands, uncommitted. **The dashboard has exactly three writes, and they share one guard.** `POST
+/api/reviews/{id}/status`, `/check` and `/publish` each change one `reviews` row and nothing else;
+every GET still opens `db.connect(readonly=True)` or no database. **Every request that is not a GET or
+HEAD passes `app.write_refusal`, in the middleware, before any endpoint runs**: the host check on, a
+loopback client, `Sec-Fetch-Site: same-origin` PRESENT, `application/json`, a `Content-Length` of at
+most 16,384. **The check lives in the middleware and never in an endpoint**, so that no endpoint can
+forget it. **Never loosen `WRITE_CLIENTS` or `ALLOWED_HOSTS`, never add CORS headers, never turn
+`proxy_headers` on** (`cli.cmd_dashboard` passes `proxy_headers=False` because writes are accepted by
+client address and uvicorn's default takes that address from `X-Forwarded-For`), **and never bring
+`/api/docs` back** (Swagger's CDN script would be the dashboard's own page to every check).
+`tests/conftest.py` asserts the real `WRITE_CLIENTS` before adding `testclient`, as it does for
+`ALLOWED_HOSTS`. **A fourth write needs the user's say, the same guard, its route named in
+`test_the_write_routes_are_exactly_these_three_and_every_other_route_only_reads`** (which reads the
+routes from the app, so an unnamed write fails the suite, and proves every GET read-only) **and a
+test attacking it; and nothing ever writes in answer to a GET**, which the guard does not see. **A
+write to `reviews` from the dashboard goes through `db.set_review_status` (with
+`only_from=PAGE_MOVES[...]` and `append_note=True`), `db.publish_review` (with
+`livecheck.mirror_behind`) or `db.set_review_live` (by way of `livecheck.check_review`, under
+`lock.writer` taken without waiting)**; `app.py` holds no SQL that writes. **The page moves a review
+forward only** (`PAGE_MOVES`); reopening one is the console's. **Notes from the page are plain text
+and append**; the console's replace. **`publish_review` refuses a `live` answer more than a day old**
+(`db.LIVE_ANSWER_KEEPS`), for the console's checked close too. On the page (`dashboard/src/submit.ts`
+decides, `submitview.tsx` draws): **the page builds no string that can be copied and no link**: the
+lines are the card's, and every link passes `oeisHref` or is `bfileHref`'s route to this server;
+**what is enabled reads `card.blocked` through `gate`, never `shownBlocks`**, which is for display;
+**the two boxes are never ticked or stored by code**, and are cleared when the card's `fingerprint`
+changes; **nothing closes or rejects a review but a person's press** (Reject takes two); a card that
+could not be refreshed enables nothing; there is no Copy button for the program; **`submit.ts` has no
+imports**, like the other modules node tests. **The agent rule that goes with all this: AN AGENT
+NEVER CLICKS A WRITE ON THE REAL DASHBOARD (port 8765) AND NEVER POSTS TO ITS THREE ENDPOINTS**, just
+as it never runs `oeisbot review set` unasked. **A browser pass that needs a write uses a scratch
+copy** of the database and of `artifacts/` on another port with its own `OEISBOT_HOME`, as was done
+on 2026-11-25 (port 8766), and the real database's size and date are compared before and after.
+**Mutation checks ran on a copy** (`data/item58/mutate_partB.py slice3 1-27` and `28-54`, 54 mutants,
+none surviving in the final runs by the two result files' last lines; the page has no mutation run).
+What the slices leave open is in `docs/known-limitations.md`, "The dashboard's three writes and the
+"To submit" page": above all, **any program on this machine can send the four headers (there is no
+secret)**, Check now has no total deadline and holds the writers' lock while it runs, and the page
+was seen in one browser, one theme and one size, on a scratch copy.
 
 **After item 58: what binds.** **`interrupted` (`verify.Stop.INTERRUPTED`, `db.INTERRUPTED`) must stay
 outside every dead-end rule, outside `db.DETERMINISTIC_FAILURES`, outside the failure penalty
@@ -102,8 +286,8 @@ no file). **A session that raises is charged to `Daemon.in_hand`, never to the h
 `--stop`, the window's end and Ctrl-C are graceful**; every other ending is a kill, and recovery at the
 next start is the design, not an accident. **How old the mirror is comes from `meta.pulled_at`**
 (`daemon.pulled_at`; written only by a sync that pulled), not from `synced_at`, which `sync --no-pull`
-moves too; `synced_at` is read only while the key is absent, as it is in the live database until the
-first pull. **The sync's repair removes the mirror's `index.lock` only after its own reset was ended by
+moves too; `synced_at` is read only while the key is absent, as it was in the live database until the
+first pull (the user's sync of 2026-11-25 wrote it: `2026-11-25T16:14:56+00:00`). **The sync's repair removes the mirror's `index.lock` only after its own reset was ended by
 the time limit** (`oeisdata.update`, `GitTimeout`); a reset git refused leaves the lock, the repair
 fails on it, and `MirrorUnusable` costs that night its sessions: do not widen the removal, the lock may
 be a live git's. **A daemon that finds the lock held waits for it while its window is open** (every 60 s);
@@ -154,9 +338,14 @@ misreads** retiring their sequences untested (16% in session 11, 20% here). The 
 (`data/offerA/`, backup `data/oeisbot-before-backfill.sqlite3`): `queue` was then **3,357 / 1,958
 (1432 / 383 / 143)** and `queue --all` **26,745 / 18**; **since item 58's rule changes they are 3,359 / 1,954
 (1430 / 383 / 141) and 26,745 / 16 (11 / 5)**, re-derived 2026-11-23 from the real `session_pool`, with no
-row written (at the daemon's first tier, 60 s / 1,800 s: 3,336). Attempts **280**, **587 tests** then
-(634 since item 56, 703 since item 57, 886 since item 58, 903 with its safeguards). The rules fingerprint is `260fee4c701e`
-(snapshot #1 carries `af16ba7ce8d3`: the selection rules differ from the ones it was taken under).
+row written (at the daemon's first tier, 60 s / 1,800 s: 3,336). **Since the user's sync of 2026-11-25
+(mirror `be2f360122`, 27,083 candidates and 296 no longer `more`) they are 3,367 / 1,987 (1455 / 394 / 138)
+and 27,015 / 15 (11 / 4)**, read that day from `oeisbot queue --limit 0` and `oeisbot queue --all --limit 0`;
+the tier pools were not re-measured after the sync (`data/item58/measure_pool.py` gives them). Attempts
+**280**, **587 tests** then
+(634 since item 56, 703 since item 57, 886 since item 58, 903 with its safeguards, 1121 with Part B's slice 1, 1325 with its slice 2, 1447 with its slices 3 and 4). The rules fingerprint is `260fee4c701e`
+(snapshot #1 carries `af16ba7ce8d3`: the selection rules differ from the ones it was taken under;
+snapshot #2, the sync's, carries `260fee4c701e`, read from `pick_snapshots.rules` on 2026-11-25).
 
 **The dashboard has a Pick map tab (item 54, 2026-10-13):** a treemap whose tile area is a sequence's
 chance of being the first pick (`pickmap.chances`) and whose colour is its change since the newest
@@ -166,12 +355,14 @@ anything leaves the pool (55 left between the pool before session 12 and now, an
 **`pick_snapshots` / `pick_snapshot_rows` are in the live database**, created by `connect()`, so a bare
 `db.connect()` aimed at the real file (a test, a mutation run) creates them there: give tests and workers
 their own `OEISBOT_HOME` (`pymut.py` does; since item 58 the wall in `tests/conftest.py` also refuses it). **Snapshots are written by `run_session`, `oeisbot snapshot` and
-(item 55) `oeisbot sync`** (and so by `oeisbot daemon`, through its sync and its first base session of a night), never by the dashboard, which stays read-only; `data/oeisbot.sqlite3` holds snapshot #1 (3,357 rows,
-2026-10-13) and `data/oeisbot-before-pickmap.sqlite3` is the backup taken before it. Since item 56 the
+(item 55) `oeisbot sync`** (and so by `oeisbot daemon`, through its sync and its first base session of a night), never by the dashboard, whose only writes are the three to a `reviews` row (Part B, slice 3); `data/oeisbot.sqlite3` holds snapshot #1 (3,357 rows,
+2026-10-13) and, since the user's sync of 2026-11-25, snapshot #2 (3,367 rows, at the same default
+budgets, 60 s / 10,800 s; both read from `pick_snapshots` that day), and
+`data/oeisbot-before-pickmap.sqlite3` is the backup taken before the first. Since item 56 the
 bands are drawn at exactly one scale (tile rects; paint differs up to about 1.4x between bands because of the
 0.5 px tile inset, and up to a quarter of the framed area can be empty at the worst width): **restate any of
 those figures only from `data/item56/area_spread.ts`**, which measures what the page draws at the page's own
-sizes. Item 54's `area_spread.ts` measures the frame's inner box, which tiles no longer fill. **Item 55 built those loose ends (2026-10-14, uncommitted):**
+sizes. Item 54's `area_spread.ts` measures the frame's inner box, which tiles no longer fill. **Item 55 built those loose ends (2026-10-14; commit `a6ae951` since 2026-11-18):**
 `attempt.snapshot_after_sync` makes `oeisbot sync` record a PARI-only snapshot (never fails the sync;
 budgets from the newest PARI snapshot, `attempt.budgets_of`), the colour horizon stays fixed (no
 picker), a footer line names the bands "All bands" cannot draw (`treemap.undrawn`), tiles are
@@ -179,7 +370,10 @@ keyboard-focusable (roving tabindex, `treemap.focusOrder` / `neighbour`), and a 
 is a 503 `pool_build_failed` with a reason and a **Try again** button. **Only the pure logic has automated
 tests; `pickmap.tsx` had its browser pass on 2026-11-17** (all four pieces seen working, the 503 simulated
 in the page), and item 56's changes to it were each seen in a browser too. The dashboard server is not
-started unprompted; the user started it on 2026-11-17 and it was restarted for item 56's server changes.
+started unprompted; the user started it on 2026-11-17, it was restarted for item 56's server changes, and
+again on 2026-11-25 on the user's "go for it", from the tree that has `/api/daemon`, and once more
+later that day by the session that built Part B's page, on the final code (that session's background
+process: it stops when the session ends).
 
 **Session 11 ran on 2026-09-29 (item 50): 25 PARI picks, 5 verified, 0 new terms, no code changed.** Two
 things from it bind later work. **Four picks were program-selection misreads**, each now a dead end
@@ -220,11 +414,18 @@ The 15 predicate-beside-`lista` blocks were read on 2026-11-18 (item 57, `data/i
 sequence's own test and 9 are helpers, so a blanket refusal would be wrong 6 times in 15. **The user decided the same day to leave
 it** ("Okay leave it"): no refusal and no lister-loop candidate; do not re-open it without new evidence.
 **After item 57 nothing on the roadmap was open; item 58 (2026-11-19 to 23) opened one thing.** Open now:
-**Part B, the dashboard's "To submit" page, decided and not built** (do not start it unasked; the user
-asked for the build part by part, each reviewed by adversarial agents). The user's alone: review #1's
-steps 8 and 9, registering an OEIS account name, one `oeisbot sync` by hand and then importing the
-scheduled task, and the requests to commit items 57 and 58. Also a restart of the dashboard server on
-port 8765, which predates item 57's API fields and item 58's `/api/daemon`.
+**Part B, the dashboard's "To submit" page: the user decided on 2026-11-25 to start it, and all four
+slices (the card's contents; the stored live check; the three narrow writes; the page) were built
+that day and are uncommitted** (the user
+asked for the build part by part, each reviewed by adversarial agents). **Being asked of the user:
+the one-time migration of the `reviews` table (`scripts/migrate_reviews_partB.py`; not run, and the
+user has not said to run it), and whether to commit Part B.** The user's alone besides: the first live
+check of review #1 after the migration (`oeisbot review check 1`, or Check now on the page), review
+#1's steps 8 and 9 (by hand with `data/review1/SUBMISSION.md`, or through the page: both are valid),
+setting an OEIS name in `data/oeis_name.txt`, and the first morning's `oeisbot daemon --status` after
+the first unattended night (the task fires on 2026-11-25 at 22:00). Done on 2026-11-25 and no longer
+waiting: the sync by hand, the scheduled task's import, arming, the commit and push of items 57 and 58
+(`11f027e`), and the restart of the dashboard server on port 8765.
 
 **Reviews #2 (A162762) and #3 (A162764) were closed as `rejected` on 2026-09-28 (item 49), on the user's
 explicit instruction.** They are NOT wins and must never be submitted (item 45): both programs compute
@@ -281,7 +482,8 @@ gate, so `oeisbot attempt A162763 --model` still runs the model, and that asymme
 tested — **do not "fix" it.** It cost 7 sequences (0.03%) against a 26,747 pool; item 48 measured it as
 5 of 26,752 before reviews #2 and #3 closed, and both figures are that item's own epoch, not a
 disagreement. **On 2026-11-23 it is 5 of a 26,745 pool again**: item 58 holds A162762 and A162764 out
-by their rejected reviews before this gate, so they are no longer counted at it. `conjectural_program` is the one
+by their rejected reviews before this gate, so they are no longer counted at it; after the sync of
+2026-11-25 it is 4 of a 27,015 pool (`oeisbot queue --all --limit 0`, that day). `conjectural_program` is the one
 `left_out` key that is a selection policy rather than the skip an attempt would record.
 
 **Two caveats that must stay in the write-up.** The `_context` filter removes the **program, not the
@@ -361,23 +563,29 @@ Windows-only in practice: the sandbox is a Job Object + AppContainer (`oeisbot/s
 ## Commands
 
 ```
-.venv\Scripts\python -m pytest                 # 903 tests, ~100 s; sandbox tests skip if `oeisbot setup` has not run
+.venv\Scripts\python -m pytest                 # 1447 tests, ~100 s before item 58's Part B and ~140 s with it; sandbox tests skip if `oeisbot setup` has not run
 .venv\Scripts\python -m pytest tests/test_sandbox.py
 .venv\Scripts\oeisbot setup                    # sandbox runtimes + AppContainer grants + database (idempotent)
 .venv\Scripts\oeisbot sync --no-pull           # rebuild the candidate table from the local oeisdata clone
 .venv\Scripts\oeisbot attempt A123456 --verify-s 60 --extend-s 60   # one sequence, short budgets
 .venv\Scripts\oeisbot run -n 5 [--model]       # a session: pick and attempt 5 candidates
 .venv\Scripts\oeisbot recheck                  # finish any re-check left pending by an earlier failure
+.venv\Scripts\oeisbot review check ID          # ask oeis.org whether a review's new terms are published; stores the answer. Needs the migrated table; writes the real database, so not unasked
+.venv\Scripts\python scripts\migrate_reviews_partB.py   # the one-time `reviews` migration. The USER's alone, once, by day, no daemon running: an agent NEVER runs it
 .venv\Scripts\oeisbot daemon --status          # is the unattended loop running, and what is it on (reads only)
 .venv\Scripts\oeisbot daemon --stop            # ask it to stop; the run in hand is recorded `interrupted`, retiring nothing
 .venv\Scripts\oeisbot daemon [--window 22:00-08:00] [--no-sync]   # one window of sessions; the USER starts this, not an agent
 .venv\Scripts\oeisbot daemon --arm | --disarm  # allow nights here / take it back. The USER's alone: an agent NEVER arms
 .venv\Scripts\oeisbot daemon --task-xml FILE   # write the Task Scheduler definition (UTF-16); the user imports it
 cd dashboard && npm run build                  # frontend; output in oeisbot/dashboard/static (not committed)
+cd dashboard && npm test                       # 122 node tests in six files (`test(` at line starts, 2026-11-25); pytest runs none of them
+.venv\Scripts\oeisbot dashboard                # http://127.0.0.1:8765. It reads; its To submit page can mark, check and close a review. An agent NEVER clicks a write there or posts to its three endpoints
 ```
 
 `run`, `attempt`, `sync`, `recheck`, `fetch-bfiles`, `setup` and `snapshot` are refused, with a message
-naming the holder, while another of them or the daemon is running (the writers' lock). If one is refused,
+naming the holder, while another of them or the daemon is running (the writers' lock). So is `review
+check`, which takes the same lock inside its own handler; `review list` and `review set` are never
+refused for the lock. If one is refused,
 do not look for a lock file to delete: there is none to delete, and the holder is a live process.
 
 Installing Python packages behind this machine's TLS inspection needs `UV_SYSTEM_CERTS=1`; npm needs
@@ -396,6 +604,37 @@ Installing Python packages behind this machine's TLS inspection needs `UV_SYSTEM
   `lock.py` (the writers' lock), `schedule.py` (the task definition), `guard.py` (the refusal of the
   real project under a test). Its state: `data/daemon/` (`armed`, `heartbeat.json`, `stop`,
   `daemon-YYYYMMDD.log`) and `data/writer.lock`. Reference: `docs/daemon.md`.
+- The "To submit" card (item 58, Part B, slice 1; uncommitted): `submission.py` (the card, the DATA,
+  `%E` and `%H` lines, the b-file's bytes; makes no request), served by `dashboard/app.py` at
+  `/api/reviews/{id}/submission` and `/api/reviews/{id}/bfile`. The user's name: `data/oeis_name.txt`.
+  Tests: `tests/test_submission.py`. Reference: `docs/dashboard.md`. The To submit tab shows it (next
+  bullet but one).
+- The stored live check (item 58, Part B, slice 2; uncommitted): `livecheck.py` (`classify`, `fetch`,
+  `check_review`, `mirror_behind`, `check_open_reviews`; GETs only, through `bfile.http_get`), the
+  review functions at the end of the reviews part of `db.py` (`reviews_migrated`, `NotMigrated`,
+  `set_review_status`, `set_review_live`, `publish_review`), `Daemon.check_reviews` in `daemon.py`,
+  `cmd_review` and `_review_check` in `cli.py`, `live_summary` and the live blocks in `submission.py`,
+  the wording in `dashboard/src/daemonline.ts`. The one-time migration: `scripts/migrate_reviews_partB.py`
+  (the user's; its backup will be `data/oeisbot-before-partB.sqlite3`). Tests: `tests/test_livecheck.py`,
+  `tests/test_reviews_partB.py`, the last section of `tests/test_submission.py`, and the sections
+  headed "the reviews' live check" in `tests/test_daemon.py` and "slice 2: the stored live check" in
+  `tests/test_dashboard.py`. Reference: `docs/pipeline.md` (the check),
+  `docs/data-and-schema.md` (the table and the migration), `docs/operations.md` (the user's steps),
+  `docs/daemon.md` (the night's step). Record: `data/item58/partB-slice2.md`.
+- The dashboard's three writes and the To submit page (item 58, Part B, slices 3 and 4; uncommitted):
+  in `dashboard/app.py`, `write_refusal` and the `guard` middleware, `ALLOWED_HOSTS`, `WRITE_CLIENTS`,
+  `MAX_NOTE_CHARS`, `MAX_WRITE_BYTES`, `PAGE_MOVES`, the 422 handler `invalid`, `_writing`, `_note`,
+  and `review_set_status`, `review_check`, `review_publish`; in `db.py`, `MoveRefused`,
+  `set_review_status(only_from=, append_note=)`, `LIVE_ANSWER_KEEPS`, `live_answer_age`,
+  `publish_review(note=)`; in `cli.py`, `cmd_dashboard` (`proxy_headers=False`). The page:
+  `dashboard/src/submit.ts` (decisions, no imports), `dashboard/src/submitview.tsx` (the view), the
+  tab in `dashboard/src/main.tsx`, the Review inbox in `dashboard/src/views.tsx`, the last block of
+  `dashboard/src/styles.css`. Tests: the two slice 3 sections of `tests/test_dashboard.py`, the last
+  two sections of `tests/test_reviews_partB.py`, the last test of `tests/test_daemon.py`,
+  `dashboard/test/submit.test.ts`. Reference: `docs/dashboard.md` (the three writes, safety
+  properties, the To submit tab, what was seen in a browser), `docs/operations.md` (using the page
+  step by step, each refusal), `docs/development.md` (invariant 8). Records:
+  `data/item58/partB-slice3.md`, `data/item58/partB-slice4.md`.
 - Python program contract and term protocol: `oeisbot/runners/py_runner.py` docstring.
 - Local state (never commit): `data/`, `tools/`, `artifacts/`, `oeisbot/dashboard/static/`,
   `dashboard/node_modules/`.
@@ -407,6 +646,7 @@ The full list with rationale is in `docs/development.md#invariants`.
 - All untrusted code runs through `sandbox.run(..., isolate=True)`. Never add a code path that runs
   entry or model programs outside it.
 - oeis.org traffic only through `ingest.bfile.http_get` (rate-limited GETs). Never POST, never submit.
+  Its callers are `bfile.fetch`, `bfile.fetch_entry_text` and, since Part B's slice 2, `livecheck.fetch`.
 - New terms count only after every known term is reproduced as consecutive (index, value) pairs starting
   at the offset.
 - Known terms beyond `codegen.shown_indices` are held out from the model (always at least 2; sequences
@@ -419,9 +659,19 @@ The full list with rationale is in `docs/development.md#invariants`.
   new terms is recorded as `recheck_pending` and saved to `data/pending/` *before* its re-check starts,
   so an interrupted or failed re-check leaves it pending (never published unchecked, never lost).
   `retry_pending_rechecks` must not raise for a single attempt.
-- The dashboard is read-only (`db.connect(readonly=True)`).
+- The dashboard writes one review row through three POST routes and nothing else; every GET is
+  read-only (`db.connect(readonly=True)`). The three writes (`status`, `check`, `publish` under
+  `/api/reviews/{id}/`) go through `db.set_review_status`, `db.set_review_live` and
+  `db.publish_review`, and every request that is not a GET passes `app.write_refusal` in the
+  middleware first. No fourth write without the user's say, the same guard, and its route named in
+  the enumerating test. It submits nothing. An agent never clicks a write on the real dashboard or
+  posts to those routes.
 - One writer at a time: a command that runs programs, syncs, stores a pool or contacts oeis.org is in
-  `cli.LOCKED`, and the daemon holds the same lock. A run stopped as `interrupted` retires nothing.
+  `cli.LOCKED`, and the daemon holds the same lock. `review check` contacts oeis.org and takes the lock
+  in its own handler instead, and so does the dashboard's "Check now" (without waiting: a 409 while
+  the lock is held); `review set` and the dashboard's status and publish writes take none (one
+  `BEGIN IMMEDIATE` transaction). A run
+  stopped as `interrupted` retires nothing.
 - No test reaches the real database, the mirror or the network (`tests/conftest.py` and
   `oeisbot/guard.py`), and the daemon runs only where the user has armed it.
 - Keep `tests/test_sandbox.py` passing. Add a test that attacks any new sandbox guarantee.
@@ -437,9 +687,12 @@ The full list with rationale is in `docs/development.md#invariants`.
   read them.
 - `gp.exe` commits its whole `parisizemax` at startup; job peak memory for gp is meaningless (the driver
   reports stack size instead).
-- There are no database migrations; schema changes need `ALTER TABLE` on existing databases. Because
+- `db.connect()` migrates nothing; schema changes need `ALTER TABLE` on existing databases. Because
   `ADD COLUMN` can only append, add new columns at the *end* of the table in `db.SCHEMA` too, so a fresh
-  database and an altered one match. `scripts/replay_predictions.py` is the worked example.
+  database and an altered one match. `scripts/replay_predictions.py` is the worked example. A change
+  `ALTER TABLE` cannot make (a CHECK constraint) needs a hand-run rebuild script the user runs, and code
+  that asks first whether it has been run: `scripts/migrate_reviews_partB.py` and `db.reviews_migrated`
+  are that worked example (the real database is not migrated as of 2026-11-25).
 - Adding a field to `verify.Prediction`, `AttemptResult`, `Program`, `KnownTerms`, `TermRecord` or
   `Budgets` invalidates every saved win in `data/pending/` (`attempt._checked` compares the field set
   both ways, deliberately). Check that directory is empty and no attempt is `recheck_pending` first,

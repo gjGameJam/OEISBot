@@ -11,7 +11,8 @@ Expect a trickle, not a flood. Most `more` sequences are stuck because their nex
 ## How it works
 
 1. **Sync** a shallow clone of [oeis/oeisdata](https://github.com/oeis/oeisdata) and build a table of
-   the 26,814 candidates (snapshot of 2026-09-17).
+   the candidates: 27,083 on 2026-11-25 (oeisdata commit `be2f360122`; it was 26,814 on the snapshot of
+   2026-09-17, and the number moves with every sync).
 2. **Pick** candidates at random, weighted toward easy ones (probability ∝ 1/difficulty^α).
 3. **Gather known terms** from the b-file (fetched from oeis.org, cached, 1 request/s) merged with the
    entry's DATA line, and skip the sequence if they disagree.
@@ -25,7 +26,9 @@ Expect a trickle, not a flood. Most `more` sequences are stuck because their nex
    estimate whether it fits the time and memory budget.
 7. **Record** every run in SQLite. When a program finds new terms, re-check oeis.org and write a review
    folder under `artifacts/` (if oeis.org cannot be reached, the win waits for `oeisbot recheck`).
-8. **Review** in the terminal or the read-only dashboard, and submit by hand.
+8. **Review** in the terminal or the dashboard, and submit by hand. The dashboard reads, except that
+   its "To submit" page can mark, check and close a review; it sends nothing to oeis.org but that
+   check's two GET requests, and it submits nothing.
 
 ## Quickstart (Windows)
 
@@ -34,7 +37,7 @@ uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\oeisbot setup        # sandbox runtimes in tools/, AppContainer grants, database
 .venv\Scripts\oeisbot sync         # clone oeisdata (about 2.3 GB) and build the candidate table
-.venv\Scripts\python -m pytest     # 903 tests; proves the sandbox works on this machine
+.venv\Scripts\python -m pytest     # 1447 tests; proves the sandbox works on this machine
 .venv\Scripts\oeisbot run -n 5     # pick and attempt 5 sequences that have PARI programs
 .venv\Scripts\oeisbot review list  # anything found
 ```
@@ -52,15 +55,28 @@ Dashboard: `cd dashboard && npm install && npm run build`, then `.venv\Scripts\o
 Unattended: `.venv\Scripts\oeisbot daemon` runs sessions back to back inside a nightly window
 (22:00 to 08:00 by default) and exits; `oeisbot daemon --stop` and `--status` stop and check it. It
 submits nothing, and it does nothing at all until you have run `oeisbot daemon --arm` once on the
-machine (`--disarm` takes that back). Read [the daemon page](docs/daemon.md) first: as of 2026-11-23
-it is built and tested but has not yet been run on real data, and is not armed.
+machine (`--disarm` takes that back). Read [the daemon page](docs/daemon.md) first. On this machine, as
+of 2026-11-25, it is armed and a scheduled task starts it at 22:00 each day; one short watched run was
+started and stopped during its sync that day, and no session had yet run under it (the first night is
+that evening). Until then it was built and tested, never run on real data, and not armed.
 
 ## Status
 
-- All eight build steps from the [design spec](docs/design-spec.md) are implemented, and 903 tests pass.
+- All eight build steps from the [design spec](docs/design-spec.md) are implemented, and 1447 tests pass.
+- Built and uncommitted (2026-11-25): a "To submit" page for the dashboard, in four slices, all four
+  built that day. The page lists each result that waits to be submitted by hand, with the lines to
+  paste into oeis.org's own forms, the b-file to upload, and two links that open oeis.org. It can
+  write three things, all of them to the review's own row: a status (reviewing, submitted, rejected),
+  the stored answer of a check of whether the result's new terms are on oeis.org already ("Check
+  now"; also `oeisbot review check ID`, and once a night under the daemon), and the close of a review
+  whose terms were seen there. The stored check and the close need a one-time migration of the
+  database's `reviews` table, which on the development machine has not been run yet
+  ([operations](docs/operations.md#migrating-the-reviews-table-once)). Nothing in any of it submits:
+  the person pastes and presses OEIS's own Submit
+  ([operations](docs/operations.md#submitting-a-result-through-the-to-submit-page)).
 - The sandbox runs on Windows only. A Linux `setrlimit` backend exists but has never run, and the rest
   of the project assumes Windows.
-- Real runs so far: 207 sequences, 277 program runs, about 18.6 machine-hours, and **one win** —
+- Real runs so far (counted 2026-11-25, before the daemon's first night; nights add to them): 207 sequences, 277 program runs, about 18.6 machine-hours, and **one win** —
   A385331 extended by 18 terms on 2026-09-21, now waiting in a review folder for a human to check.
   (Two later runs looked like wins and were not: their programs are conjectural, and both reviews are
   closed as `rejected` — history items 45 and 49.)

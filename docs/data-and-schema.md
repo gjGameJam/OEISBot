@@ -15,16 +15,29 @@ its own `oeisbot setup`. None of these directories is committed (see `.gitignore
 | `data/runs/<same stem>.py` | orchestrator | every Python (model-generated) program that ran, as it ran: for a `members(work)` program, with the driver that numbers its members (so its sha256 prefix is the attempt's `program_sha`) |
 | `data/scratch/<A>-<lang>-<hex>/` | harness | a run's sandbox working directory; deleted after the run |
 | `data/pending/attempt-<id>.json` | orchestrator | the full in-memory result of a win whose re-check could not reach oeis.org (outcome `recheck_pending`), as indented JSON with a `format` version; deleted once a later re-check resolves it |
-| `data/writer.lock` | `oeisbot.lock` (the commands in `cli.LOCKED`, and `oeisbot daemon`) | the writers' lock (history item 58). An operating-system lock held on it while a command runs; its contents are only a description of the holder, `{"pid", "command", "started_at"}` (local time), emptied when the command ends, and possibly stale or empty. Nothing decides anything from the contents. Created by the first locked command; does not exist on 2026-11-23, since none has run since the lock was built. Safe to delete while no command is running. See [daemon](daemon.md#the-writers-lock) |
+| `data/writer.lock` | `oeisbot.lock` (the commands in `cli.LOCKED`, and `oeisbot daemon`) | the writers' lock (history item 58). An operating-system lock held on it while a command runs; its contents are only a description of the holder, `{"pid", "command", "started_at"}` (local time), emptied when the command ends, and possibly stale or empty. Nothing decides anything from the contents. Created by the first locked command; on this machine it exists since the user's `oeisbot sync` and daemon run of 2026-11-25 (0 bytes when nothing holds it, `ls -l` that day), and did not exist on 2026-11-23, since none had run since the lock was built. Safe to delete while no command is running. See [daemon](daemon.md#the-writers-lock) |
 | `data/daemon/heartbeat.json` | `oeisbot daemon` | the last state a daemon wrote, rewritten at least every 30 s through `heartbeat.part`; fields in [daemon](daemon.md#the-heartbeat-file-and---status). Not evidence that one is running |
 | `data/daemon/stop` | `oeisbot daemon --stop` | the stop request: a file holding the UTC time it was made. Deleted by the daemon that honours it, and by the next start's recovery when older than that start |
 | `data/daemon/daemon-YYYYMMDD.log` | `oeisbot daemon` | the daemon's log and its sessions' output, one file per local day, UTF-8, each line prefixed `HH:MM:SS`. Never pruned. An unarmed start writes its one `not started: not armed` line here and nothing anywhere else |
-| `data/daemon/armed` | `oeisbot daemon --arm` (`daemon.arm`); deleted only by `--disarm` | the user's standing permission for unattended nights (history item 58, section F): the daemon runs a night only while this file exists. It holds the local time it was written, e.g. `2026-11-23 21:05:12 (local time)`, which nothing reads; only its existence is asked (`daemon.is_armed`). Nothing the daemon does removes it. **Does not exist on 2026-11-23: the daemon is not armed, and creating it is the user's step, never an agent's.** Deleting it by hand is the same as `--disarm`. See [daemon](daemon.md#arming) |
+| `data/daemon/armed` | `oeisbot daemon --arm` (`daemon.arm`); deleted only by `--disarm` | the user's standing permission for unattended nights (history item 58, section F): the daemon runs a night only while this file exists. It holds the local time it was written, e.g. `2026-11-23 21:05:12 (local time)`, which nothing reads; only its existence is asked (`daemon.is_armed`). Nothing the daemon does removes it. **On this machine it exists since 2026-11-25 11:28 local time, written by the user's `--arm` (its text is `2026-11-25 11:28:02 (local time)`): the daemon is armed. It did not exist on 2026-11-23. Creating it is the user's step, never an agent's, and so is removing it.** Deleting it by hand is the same as `--disarm`. See [daemon](daemon.md#arming) |
+| `data/oeis_name.txt` | the user, by hand; nothing in the project writes it | the user's name as OEIS shows it, on the first line, UTF-8 (history item 58, Part B, slice 1). `submission.read_name` reads it on every request for the dashboard's "To submit" card and puts it into the `%E` and `%H` lines; without it they carry the placeholder `Your Name`. Never committed (`data/` is gitignored) and safe to delete. It does not exist on this machine on 2026-11-25 (`ls`). See [operations](operations.md#the-name-on-the-to-submit-card) |
+| `data/oeisbot-before-partB.sqlite3` | `scripts/migrate_reviews_partB.py`, the one-time migration of the `reviews` table (history item 58, Part B, slice 2) | a copy of the whole database as it was just before the migration, made with `VACUUM INTO` and then opened and checked (integrity, every table's row count) before anything is changed. Written beside the database it copies, never over an existing file; removed again by the script itself when its run is refused after the copy was made. **Written by the migration; not yet present: the migration has not been run on this machine** (`ls data/oeisbot-before-partB.sqlite3` on 2026-11-25: no such file). Once it exists it is the way back ([operations](operations.md#migrating-the-reviews-table-once)) |
 | `tools/python/` | `oeisbot setup` | embeddable CPython 3.11.9 with gmpy2 and sympy (about 110 MB) |
 | `tools/pari/gp.exe` | `oeisbot setup` | standalone PARI/GP 2.17.4 |
 | `tools/downloads/` | `oeisbot setup` | the downloaded Python zip |
 | `artifacts/<A>/attempt-<id>/` | orchestrator | review folders for wins |
 | `oeisbot/dashboard/static/` | `npm run build` | built dashboard frontend |
+
+**Item 58's Part B, slice 1 (2026-11-25) changed no table and no column**: the "To submit" card is
+assembled on request from the `reviews`, `attempts` and `sequences` rows and the artifact folder, and
+stores nothing.
+
+**Slice 2 (2026-11-25, uncommitted) changed the `reviews` table in `db.SCHEMA`**: a fifth status,
+`published`, and three columns for the stored live check, with `schema_version` 3. A database made from
+today's code has them. **The real database on this machine does not, as of 2026-11-25: it is
+unmigrated**, and stays so until the user runs `scripts/migrate_reviews_partB.py` once
+([`reviews`](#reviews-the-human-queue) below says what that means, and
+[operations](operations.md#migrating-the-reviews-table-once) has the steps).
 
 Nothing cleans up `data/runs/`, `data/bfiles/` or `data/daemon/`; they grow with use. `data/daemon/`
 does not exist until a daemon is first started, armed or not, or `--arm` is run (neither has happened,
@@ -85,12 +98,25 @@ README warnings, when they apply:
 ## Database
 
 SQLite at `data/oeisbot.sqlite3`. `db.connect()` sets `journal_mode=WAL`, `synchronous=NORMAL`,
-`foreign_keys=ON`, `busy_timeout=5000` and creates the schema if missing. The harness and CLI are the
-only writers; the dashboard opens `mode=ro` connections. `schema_version` is recorded in `meta`, but
-there are no migrations: the schema uses `CREATE TABLE IF NOT EXISTS`, so adding a column to an
-existing database needs a manual `ALTER TABLE`. It is 2 since 2026-09-21, when `predictions` gained the
-cost fit's statistics; nothing reads it, and `connect` writes it with `INSERT OR IGNORE`, so an existing
-database keeps its recorded value unless a migration sets it, as that one-off backfill did. Because
+`foreign_keys=ON`, `busy_timeout=5000` and creates the schema if missing. The harness and CLI write it, and since
+history item 58, Part B, slice 3 (2026-11-25, uncommitted) so does the dashboard, in three requests
+only: its GETs open `mode=ro` connections as before, and its three POSTs under `/api/reviews/{id}/`
+each open one writable connection for one request and write one `reviews` row through
+`db.set_review_status`, `db.publish_review` or `db.set_review_live`
+([dashboard](dashboard.md#safety-properties)). Opening a writable connection itself runs the schema
+script, which needs SQLite's write lock for a moment, so each of those requests answers 503 while
+another writer holds the database. `schema_version` is recorded in `meta`, but
+`connect()` migrates nothing and never alters a table: the schema uses `CREATE TABLE IF NOT EXISTS`,
+which does nothing to a table that exists, so adding a column to an existing database needs a manual
+`ALTER TABLE`, and changing a CHECK constraint needs the table rebuilt by a script run by hand (there is
+one such script, [for `reviews`](#the-one-time-migration-scriptsmigrate_reviews_partbpy)).
+`db.SCHEMA_VERSION` is 3 since 2026-11-25 (history item 58, Part B: `reviews` gained three columns and
+the status `published`); it was 2 from 2026-09-21, when `predictions` gained the cost fit's statistics.
+Nothing reads it, and `connect` writes it with `INSERT OR IGNORE`, so an existing database keeps its
+recorded value unless a migration sets it, as that one-off backfill did and as the `reviews` migration
+does. **The real database therefore still records 2** (by the building session's dry runs on copies of
+it, 2026-11-25, which reported `schema_version` going from 2 to 3; not queried again for this page).
+Code that needs the new columns does not read the number: it asks `db.reviews_migrated(conn)`. Because
 `ALTER TABLE ADD COLUMN` can only append, `db.SCHEMA` lists new columns last, so a database created from
 the schema and one altered in place have the same column order.
 
@@ -260,15 +286,84 @@ downstream reads differently — but "what `trustworthy` was decided from" is li
 
 ### `reviews`: the human queue
 
-`id`, `a_number`, `attempt_id` (unique), `artifact_path`, `first_new_index`, `last_new_index`, `status`
-(`new`, `reviewing`, `submitted`, `rejected`; enforced by a CHECK constraint), `note`, `created_at`,
-`updated_at`.
+**The real database on this machine still has the table as it was before 2026-11-25** (ten columns,
+four statuses): the migration that brings it to the table described here is the user's to run and has
+not been run ([below](#the-one-time-migration-scriptsmigrate_reviews_partbpy)). What follows is the
+table in `db.SCHEMA`, which every database created from today's code gets.
 
-- A review in `new`, `reviewing` or `submitted` blocks that sequence from being picked or attempted. So
-  does an attempt with outcome `recheck_pending`.
+Thirteen columns, in this order (`db.SCHEMA`; `PRAGMA table_info(reviews)` on a new database):
+
+| Column | Holds |
+|---|---|
+| `id` | integer primary key |
+| `a_number` | the sequence |
+| `attempt_id` | the run that found the terms; unique, references `attempts(id)` |
+| `artifact_path` | the review folder, as the run recorded it |
+| `first_new_index`, `last_new_index` | the range of the new terms |
+| `status` | one of `new`, `reviewing`, `submitted`, `rejected`, `published` (`db.REVIEW_STATUSES`; enforced by a CHECK constraint; default `new`) |
+| `note` | free text, or NULL |
+| `created_at`, `updated_at` | UTC times. `updated_at` says when a person last decided something about the review: a status write moves it, a live check does not |
+| `live_checked_at` | when the stored live check last gave an answer for this review (UTC, `db.now()`), or NULL if it never has. A check that could not read oeis.org stores nothing, so this is the time of the last answer, not of the last try |
+| `live_state` | that answer: `still_new`, `partly_live`, `live` or `disagrees` (`db.LIVE_STATES`; a CHECK constraint allows these four and NULL). What each means is in [pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck) |
+| `live_last_index` | the largest index n such that every new term from `first_new_index` up to n was seen on oeis.org, or NULL when the first new term was not (always NULL for `still_new` and `disagrees`; equal to `last_new_index` for `live`) |
+
+The last three are the live-check columns (`db.REVIEW_LIVE_COLUMNS`), added by history item 58, Part
+B, slice 2 at the end of the table.
+
+**Who writes what.** Four functions in `oeisbot/db.py` write to `reviews`, and there are two writes
+outside them, both named at the end of this list (`UPDATE reviews`, `INSERT INTO reviews` and `DELETE
+FROM reviews` searched for under `oeisbot/` and `scripts/` on 2026-11-25: six statements, no delete):
+
+- `_insert_review` (through `add_review` and `record_win`) inserts a row at `new` with the three live
+  columns NULL.
+- `set_review_status(conn, id, status, note=None)` moves the status, keeps the note unless one is
+  given, and moves `updated_at`. It refuses a status that is not one of the five (`ValueError`), a
+  review that does not exist (`KeyError`), a second `submitted` review for one A-number (`ValueError`),
+  and `published` on a database that is not migrated (`db.NotMigrated`). The read that decides and the
+  write are one `BEGIN IMMEDIATE` transaction (`db._immediately`), so two writers cannot both pass the
+  one-submitted check (`tests/test_reviews_partB.py`,
+  `test_two_writers_cannot_both_mark_one_sequence_submitted`); called inside a caller's open
+  transaction it uses a savepoint instead, so a refusal undoes only itself.
+- `set_review_live(conn, id, state, last_index)` is **the one writer of the three live columns**. It
+  writes `live_checked_at` (now), `live_state` and `live_last_index` and nothing else: the status and
+  `updated_at` do not move. It refuses a state that is not one of the four, an index that is not a
+  whole number, `live` without an index (`ValueError`), an unmigrated database (`NotMigrated`) and a
+  review that does not exist (`KeyError`). Its one caller is `livecheck.check_review`, which the
+  daemon's nightly pass and `oeisbot review check ID` both use.
+- `publish_review(conn, id, behind=mirror_behind)` closes a review as `published`, in one transaction,
+  and is refused (`ValueError`) unless three things hold: the review is `new`, `reviewing` or
+  `submitted`; its stored `live_state` is `live`; and the gate `behind` has no objection. The gate
+  answers why the review cannot be closed yet, or `None`. The default, `db.mirror_behind`, reads the
+  `sequences` row alone: no objection when the entry is not in the table or has `in_more = 0`,
+  otherwise the mirror's last index (`db.mirror_last_index`: offset + `data_terms` - 1, or
+  `bfile_last_index` when that is larger) must reach the review's `last_new_index`. The command line
+  passes `livecheck.mirror_behind` instead, which asks what an attempt would read
+  ([operations](operations.md#closing-a-review-whose-terms-are-published)). On success the status
+  becomes `published`, `updated_at` moves, and the line `published (was <old status>)` is appended to
+  the note, so the row still says whether the user had submitted the terms or someone else published
+  them first.
+- Outside those four: `oeisbot review set ID published --note TEXT` (without `--force`) appends its
+  note with an `UPDATE reviews SET note = ...` of its own in `cli.cmd_review`, after `publish_review`
+  has committed, so the close and the note are two transactions and not one; and the migration script
+  copies the rows into the rebuilt table.
+
+What each status does:
+
+- A review in `new`, `reviewing` or `submitted` (`db.OPEN_REVIEW_STATUSES`) blocks that sequence from
+  being picked or attempted. So does an attempt with outcome `recheck_pending`.
 - A review in `rejected` blocks its sequence from being **picked** (since history item 58,
-  `select.candidates`), though not from a targeted `oeisbot attempt`. So every status a row can have
-  now keeps its sequence out of the draw, and no command deletes a review row.
+  `select.candidates`), though not from a targeted `oeisbot attempt`. No command deletes a review row.
+- **A review in `published` blocks nothing.** It is not one of the open statuses and it is not
+  `rejected`, and every reader of a review's status names the statuses it means (`db.open_review`,
+  the one-submitted rule, `select.candidates`, the daemon's count of reviews waiting, which names
+  `new` and `reviewing`), so a fifth status is outside all of them without any of them being edited.
+  The sequence returns to the draw, a later win may open a new review for it, and that review may be
+  marked `submitted` (`tests/test_reviews_partB.py`,
+  `test_a_published_review_is_not_open_and_refuses_nothing`). That is why "closed" is a status and
+  not a `closed_at` column (`data/item58/partB.md`, "Revised", point 1), and why **a new reader of
+  review statuses must enumerate the ones it means too**: one that tests `status != 'rejected'`, say,
+  would count a `published` review as open. Until 2026-11-25 every status a row could have kept its
+  sequence out of the draw; `published` is the first that does not.
 - `db.set_review_status` refuses to mark a review `submitted` when another review for the same A-number
   is already `submitted`.
 - `db._insert_review` refuses (`db.ReviewRefused`) to open a review for an A-number that has a
@@ -285,7 +380,85 @@ downstream reads differently — but "what `trustworthy` was decided from" is li
   dead end (`is_dead_end` needs `new_terms = 0`), and until history item 58 closing the review as
   `rejected` made it pickable again, to be re-run from a(1). **That is no longer so**: `submitted` and
   `rejected` both keep it out of the draw, and only a targeted `oeisbot attempt A385331` after a
-  `rejected` close would run it.
+  `rejected` close would run it. Since slice 2 there is a third way for the row to end, `published`,
+  which lets A385331 back into the draw once its terms are on oeis.org and in the local mirror.
+
+#### The one-time migration: `scripts/migrate_reviews_partB.py`
+
+**As of 2026-11-25 the real database is NOT migrated, and the migration has not been run.** It is the
+user's to run, once, by day, with no daemon running; an agent never runs it on the real database, as an
+agent never arms the daemon. The steps, what a good run prints and how to go back are in
+[operations](operations.md#migrating-the-reviews-table-once).
+
+Why a script: SQLite cannot alter a CHECK constraint, so allowing `published` means rebuilding the
+table, and `connect()` must not do that on its own. The first process to connect after an upgrade could
+be the daemon at 22:00, with no backup taken.
+
+What it changes: `reviews` gains `live_checked_at`, `live_state` and `live_last_index`, all NULL; its
+status CHECK gains `published`; `meta.schema_version` becomes 3. Every row keeps its id and the value
+of every old column, and no other table is touched.
+
+How, in the script's order (`migrate` and `main` in the script; each refusal is tested in
+`tests/test_reviews_partB.py`):
+
+1. **The writers' lock** is taken (`lock.writer("migrate")`) whenever the file is the real database,
+   decided from the resolved path, so `--db data\oeisbot.sqlite3` takes it too. If a daemon, a session
+   or a sync holds it the script prints `not migrated: ` and the lock's own message, and exits 1. A
+   copy named with `--db` is migrated without the lock.
+2. Under a test, `migrate` refuses the real database before it opens the file
+   (`guard.refuse_if_real`; `tests/test_guard.py`,
+   `test_the_reviews_migration_is_refused_on_the_real_database`).
+3. A database that is already migrated is said to be so and nothing is changed, and no backup is
+   written.
+4. Nothing is touched unless the table has exactly the ten old columns, no table `reviews_old` exists,
+   the database holds no view and no trigger anywhere, and `reviews` has no index but its own two
+   (`reviews_a` and the automatic one for the unique `attempt_id`).
+5. The backup file must not exist already (it is never overwritten), and the database must pass
+   `PRAGMA integrity_check` as it is.
+6. **The backup** is written with `VACUUM INTO` to `oeisbot-before-partB.sqlite3` beside the database
+   (for the real one, `data/oeisbot-before-partB.sqlite3`), then opened read-only and checked:
+   `integrity_check`, the row count of every table, the number of reviews.
+7. **One transaction**, `BEGIN IMMEDIATE` (with `PRAGMA foreign_keys=OFF` set before it, as SQLite
+   requires for a rebuild). The counts are read again under the write lock and must be the ones the
+   backup was checked against. Then: rename `reviews` to `reviews_old`, drop the index, create the new
+   table from the statement in `db.SCHEMA` itself, copy the rows with their ids, count inside SQLite
+   the rows that are identical on every old column (`IS`, so NULL equals NULL and a note Python cannot
+   decode is still compared), drop `reviews_old`, recreate the index, set `schema_version`.
+8. **Before the commit** it checks: the thirteen columns in order; every row unchanged on its old
+   columns and none lost; every new column NULL; every other table's row count as it was; the stored
+   `CREATE TABLE` and `CREATE INDEX` character for character what a new database gets from
+   `db.SCHEMA`; no `reviews_old`; `PRAGMA foreign_key_check` and `integrity_check` clean;
+   `schema_version` reading 3; `db.reviews_migrated` saying yes.
+9. **Any failure** (one of those checks, or an error from SQLite such as another connection holding
+   the write lock) rolls the transaction back, removes the backup this run wrote so that it cannot
+   refuse the next run, and prints `not migrated: rolled back, the database is as it was ...`.
+
+What it does not check, by its own docstring: the contents of the other tables (their row counts
+only), and any object other than `reviews` and its index against a new database. `attempts` and
+`predictions` already differ textually from a new database's, from earlier `ADD COLUMN`s, and are left
+exactly as they are.
+
+**It has been tried on copies of the real database, not on the real one**, by the session that built
+it (2026-11-25, twice, the second time after the review's fixes; this page's author could not repeat
+it, the script being the user's to run). As reported: 3 rows kept, 3 columns added, `schema_version` 2
+to 3, the backup written and checked, a second run changing nothing, the other tables' row counts
+equal before and after (280 attempts, 12 sessions, 456 predictions, 27,379 sequences, 2 snapshots,
+6,724 snapshot rows, 6 `meta` rows), and the real file the same before and after by size, modification
+time and SHA-256 (7,008,256 bytes). Checked for this page: `ls -l data/oeisbot.sqlite3` on 2026-11-25
+gives 7,008,256 bytes dated Nov 25 11:15, the time of the user's sync, and `ls
+data/oeisbot-before-partB.sqlite3` finds no file.
+
+**Until the migration is run**, on the real database:
+
+| What | Behaviour on the unmigrated database | Where |
+|---|---|---|
+| `db.reviews_migrated(conn)` | false. It reads only (`PRAGMA table_info` and `sqlite_master`), so a read-only connection can ask; true needs all three columns and `'published'` in the table's stored SQL | `db.py` |
+| Everything that worked before | works as before: opening a review for a win, `review list`, `review set` to the four old statuses, the draw, the daemon's sessions, the dashboard's inbox. `connect()` leaves the old table exactly as it is (`test_an_old_database_is_recognised_and_left_alone_by_connect`) | |
+| The daemon's nightly live check | skipped, with one warning a night: `the live check is skipped: the reviews table has not been migrated ...`. The night goes on | [daemon](daemon.md#the-nightly-review-check) |
+| `oeisbot review check ID` | refused: `review #ID not checked: the reviews table has not been migrated ...`. No request is made | [operations](operations.md#checking-a-review-against-oeisorg) |
+| `oeisbot review set ID published`, with or without `--force`; `db.publish_review`; `db.set_review_live` | refused with `db.NotMigrated`; the command prints `review #ID not changed: ...` | |
+| `GET /api/reviews` | the three live fields are sent as nulls and `"migrated": false` | [dashboard](dashboard.md#the-stored-live-check-on-the-card-slice-2) |
+| The "To submit" card | `live` is null, `live_available` false, and the card is not blocked for want of a check | same |
 
 ### `meta`
 
@@ -297,8 +470,9 @@ table was last rebuilt, not how old the mirror's data is. **`pulled_at`** is wri
 pulled (`oeisdata.sync` with `pull=True`: `oeisbot sync` without `--no-pull`, and the daemon's nightly
 sync). `oeisbot daemon` decides from it whether the mirror is too stale to climb to longer budgets, and
 whether a skip has been followed by a pull (`daemon.pulled_at`); where the key is absent it falls back
-to `synced_at`. The live database has no `pulled_at` row on 2026-11-23: no sync has pulled since the key
-was added.
+to `synced_at`. The live database has a `pulled_at` row since the user's sync of 2026-11-25
+(`2026-11-25T16:14:56+00:00`, the same instant as `synced_at`; read from `meta` that day). It had none
+on 2026-11-23: no sync had pulled since the key was added.
 
 The **runtime versions**:
 

@@ -691,7 +691,9 @@ class Daemon:
                 # each one keeps its sequence out of the draw until the user decides; nobody reads a log
                 # every morning, so it is said every night
                 self.log(f"daemon: {waiting} review(s) waiting for a person (`oeisbot review list`)")
-            self.beat(reviews_waiting=waiting)
+            # `synced_at` from the first beat: until 2026-11-25 only a session's beat carried it, so
+            # `--status` said "mirror last synced unknown" for the whole of a night's own sync
+            self.beat(reviews_waiting=waiting, synced_at=pulled_at(self.conn))
             self.poll()
             if self.do_sync and not self.stopping.is_set():
                 self.beat(state="sync", a_number=None, detail=None)
@@ -707,10 +709,30 @@ class Daemon:
                 except Exception as e:          # noqa: BLE001 -- a night is not lost to a network fault
                     self.warn(f"sync failed ({type(e).__name__}: {e}); going on with the mirror as it is "
                               f"(last pulled {pulled_at(self.conn) or 'never'})")
+            # once a window, sync or no sync: are the terms a person has still to submit on oeis.org yet?
+            if not self.stopping.is_set():
+                self.beat(state="reviews", a_number=None, detail=None)
+                self.check_reviews()
             return self._finish(self._sessions())
         finally:
             self.finished.set()                 # ends the watcher
             watcher.join(timeout=5 * POLL_S)
+
+    def check_reviews(self) -> None:
+        """The stored live check (oeisbot.livecheck) for every review a person has still to close: two
+        GETs each through `bfile.http_get`, under the writers' lock this process already holds, one try
+        and no retry. It only stores what it saw: no review's status is moved here, ever. Nothing it
+        does can end a night: a review that could not be checked, a database whose `reviews` table has
+        not been migrated, and a fault in the check itself are each a warning."""
+        try:
+            from . import livecheck
+            _, failed = livecheck.check_open_reviews(self.conn, lambda text: self.log(f"daemon: {text}"),
+                                                     should_stop=self.stopping.is_set)
+        except Exception as e:                  # noqa: BLE001 -- a night is not lost to this
+            self.warn(f"the reviews' live check failed ({type(e).__name__}: {e}); the night goes on")
+            return
+        for text in failed:
+            self.warn(text)
 
     def _watch(self) -> None:
         """The second thread: sees a stop request or the window closing while the main thread is inside
@@ -905,7 +927,7 @@ def describe(report: dict) -> str:
     warnings = "".join(f"\nwarning: {w}" for w in beat.get("warnings") or [])
     if report["running"]:
         doing = {"running": f"running {beat.get('a_number') or '(between picks)'} at tier {beat.get('tier')}",
-                 "sync": "syncing the mirror"}.get(beat.get("state"), beat.get("state") or "starting")
+                 "sync": "syncing the mirror", "reviews": "checking reviews against oeis.org"}.get(beat.get("state"), beat.get("state") or "starting")
         detail = f" ({beat['detail']})" if beat.get("detail") else ""
         stopping = (f"\nstop asked for {beat['stopping_for_s']} s ago ({beat.get('stop_reason')}); still finishing"
                     if beat.get("stopping_for_s") is not None else "")
@@ -920,7 +942,9 @@ def describe(report: dict) -> str:
     if not beat:
         return f"daemon is not running{other}\nno daemon has run here yet"
     if beat.get("state") != "stopped":
-        last = (f"\nlast daemon: did not finish; it was {beat.get('state')} at {beat.get('at')} UTC when its "
+        doing = {"sync": "syncing the mirror", "reviews": "checking reviews against oeis.org"}.get(
+            beat.get("state"), beat.get("state"))
+        last = (f"\nlast daemon: did not finish; it was {doing} at {beat.get('at')} UTC when its "
                 "process ended. The next start tidies up after it")
     else:
         last = f"\nlast daemon: stopped at {beat.get('at')} UTC ({beat.get('detail')})"

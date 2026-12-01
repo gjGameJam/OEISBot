@@ -4,11 +4,19 @@
 `oeisbot/daemon.py` (history item 58, built 2026-11-22 and 23), with the writers' lock in
 `oeisbot/lock.py` and the Task Scheduler definition in `oeisbot/schedule.py`.
 
-**State on 2026-11-23: built and tested, never run against the real project, and not armed.**
-`data/daemon/` and `data/writer.lock` do not exist yet, the scheduled task has not been imported, and
-the dashboard's line has not been seen in a browser. **A start does nothing here until the user has run
-`oeisbot daemon --arm`** ([arming](#arming)); that step is the user's alone. Read
-[before the first night](#before-the-first-night) first.
+**State on 2026-11-25: committed (`11f027e`), armed by the user, scheduled, and not yet through a
+session on the real project.** One step was added to a night later that day and is uncommitted:
+[the nightly review check](#the-nightly-review-check) (history item 58, Part B, slice 2), which is
+skipped with a warning on this machine until the user runs a one-time migration. That day the user ran one `oeisbot sync` by hand, imported the scheduled
+task (daily at 22:00), armed the daemon (`data/daemon/armed`, 11:28 local time) and made one watched
+foreground run, which was ended during its sync before any session started; `data/daemon/` and
+`data/writer.lock` exist since then, and the dashboard's line has been seen in a browser in its "not
+armed" wording only. **The first unattended night is the one the task starts on 2026-11-25 at 22:00.**
+The account, with the log of that run and two things it showed, is in
+[status](status.md#what-the-user-did-on-2026-11-25). Until 2026-11-25 the state was: built and tested,
+never run against the real project, not armed, no task imported. **A start does nothing on a machine
+until the user has run `oeisbot daemon --arm`** ([arming](#arming)); that step is the user's alone.
+[Before the first night](#before-the-first-night) says which of its steps are done.
 
 ## What it is, and what it is not
 
@@ -20,9 +28,13 @@ noticing a full disk, and tidying up after a process that was killed.
   `attempt.session_pool` and goes through `attempt.run_session` and `attempt.attempt_sequence`, as a
   pick of `oeisbot run` does. The [cooldown](#the-cooldown) only withholds pool members from a night's
   draw; it retires nothing and changes no row.
-- **It submits nothing.** It contacts oeis.org only through the calls a session already makes (a b-file
-  download, a win's re-check), all GETs through `ingest.bfile.http_get`.
+- **It submits nothing.** It contacts oeis.org through the calls a session already makes (a b-file
+  download, a win's re-check) and, since history item 58's Part B, slice 2 (2026-11-25, uncommitted),
+  through [the nightly review check](#the-nightly-review-check): two requests for each open review,
+  once a night. All are GETs through `ingest.bfile.http_get`.
   [Invariant 1](development.md#invariants) is unchanged.
+- **It never moves a review's status.** The review check stores what it saw on oeis.org and nothing
+  else; closing a review is a person's decision.
 - **It runs PARI sessions only.** `Daemon.pool` and `Daemon.run_session` pass no model, so the `--model`
   pool is never drawn from.
 - **It registers nothing.** `--task-xml` writes (or prints) a Task Scheduler definition; importing it
@@ -206,12 +218,16 @@ on that one night (stated in `Window.ends_at`, not tested); the default window d
    heartbeat as `reviews_waiting`: each such review keeps its sequence out of the draw until the user
    decides.
 4. **Sync** the mirror once, unless `--no-sync` ([the sync](#the-sync)).
-5. **Sessions**, one after another, each of up to 25 picks (`Budgets.session_attempt_cap`), at the
+5. **The review check**, once, sync or no sync, unless a stop has already been asked for
+   ([the nightly review check](#the-nightly-review-check); since 2026-11-25, uncommitted). It comes
+   after the sync block and before the first session. A sync that failed with a warning does not
+   cost the night this step; a sync that left the mirror unusable ends the night before it.
+6. **Sessions**, one after another, each of up to 25 picks (`Budgets.session_attempt_cap`), at the
    lowest tier of [the ladder](#the-budget-ladder) that has something to draw after
    [the cooldown](#the-cooldown). Before each session and each pick: [the start
    gate](#the-start-gate) and [the machine checks](#machine-checks-and-pauses); before each pick also
    [the circuit breaker](#the-circuit-breaker).
-6. **Finish**: the reason is logged as `daemon: finished: <reason>` and left in the heartbeat as
+7. **Finish**: the reason is logged as `daemon: finished: <reason>` and left in the heartbeat as
    `state: stopped` with the reason as `detail`. The night ends when the window closes, on
    `--stop`, on Ctrl-C, when no tier has anything to draw, when too little of the window is left to
    verify a pick, or on one of the faults below.
@@ -292,8 +308,16 @@ start**, so with `--window always` it runs once for the whole run.
   sync that pulled (`oeisdata.sync`), the daemon's or `oeisbot sync`'s. `synced_at` is not that:
   `oeisbot sync --no-pull` moves it too, and rebuilding the table from an old mirror does not make the
   mirror new. The daemon reads `daemon.pulled_at(conn)`: `meta.pulled_at`, or `synced_at` where the
-  database's last sync predates the key. The live database has no `pulled_at` yet (read 2026-11-23), so
-  until the next pull the daemon goes by `synced_at`, `2026-09-17T18:31:41+00:00`.
+  database's last sync predates the key. The live database has had `pulled_at` since the user's sync of
+  2026-11-25 (`2026-11-25T16:14:56+00:00`, equal to `synced_at`; read from `meta` that day). Until then
+  it had none, and the daemon would have gone by `synced_at`, `2026-09-17T18:31:41+00:00`.
+- **Every window begins with a sync, however fresh the mirror is** (observed 2026-11-25, open, not
+  changed). `Daemon.run` calls `sync_mirror` whenever `--no-sync` was not given; it does not look at
+  `pulled_at` first. On a nightly schedule that is one fetch a night, as designed. It showed when a
+  window was started by hand 15 minutes after an `oeisbot sync` had pulled: the daemon fetched again,
+  and that fetch was still running 77 seconds later (`data/daemon/daemon-20261125.log`, 11:29:14 to
+  11:30:31), through a `--stop` it does not look at (the first of the two limits below). `--no-sync`
+  is the way to skip it for such a run.
 - **No console windows.** git, `taskkill` and the runtime version probes are started with
   `CREATE_NO_WINDOW` (`oeisdata.NO_WINDOW`, `setup_tools._probe_version`). Under `pythonw.exe`, which
   has no console, Windows would otherwise give each of them a visible one, and closing a git window
@@ -304,6 +328,92 @@ reset, a repair) runs up to its 600 s, and reading the mirror afterwards (about 
 [pipeline](pipeline.md#1-sync-oeisbot-sync---no-pull)) is not interruptible either. And a first clone (no `data/oeisdata/.git`)
 would run under the same 600 s per command, which is not sized for a 2.3 GB clone: make the first clone
 with `oeisbot sync` by hand.
+
+## The nightly review check
+
+History item 58, Part B, slice 2 (2026-11-25; uncommitted). Once per start, after the sync block and
+before the sessions, `Daemon.run` writes a heartbeat with `state: reviews` and calls
+`Daemon.check_reviews`, which calls `livecheck.check_open_reviews`. The question it asks for each
+review a person has still to close is whether that review's new terms are on oeis.org already; the
+answer is stored on the review's row, where the dashboard's "To submit" card and `oeisbot review set
+ID published` read it. What is compared, and the four answers, are in
+[pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck).
+
+**On this machine's real database the step is skipped every night until the user runs the one-time
+migration** ([operations](operations.md#migrating-the-reviews-table-once)). `check_open_reviews`
+asks `db.reviews_migrated` first, and on a table from before the migration it makes no request and
+returns one message, which the daemon records as a warning (in the log and in the heartbeat, so
+`--status` and the dashboard line show it):
+
+```
+the live check is skipped: the reviews table has not been migrated for the live check and the `published` status: run `python scripts/migrate_reviews_partB.py` once (see docs/operations.md)
+```
+
+The night then goes on to its sessions (`tests/test_daemon.py`,
+`test_a_database_not_yet_migrated_is_one_warning_a_night_and_the_night_goes_on`). The warning is the
+same text every night, and a heartbeat keeps one copy of a text (`Daemon.warn`), so it is one warning
+a night.
+
+**What it does**, on a migrated database:
+
+- It takes every review whose status is `new`, `reviewing` or `submitted` (`livecheck.CHECKED_STATUSES`,
+  which is `db.OPEN_REVIEW_STATUSES`), oldest first. `rejected` and `published` reviews are never
+  asked about. This is one more status than the "waiting for a person" line of step 3 counts: a
+  `submitted` review is checked too, since it is the one whose terms are expected to appear.
+- For each, `livecheck.check_review` reads the review's artifact b-file (as strictly as the "To
+  submit" card does), makes **two GET requests** through `bfile.http_get` (the entry as text, then its
+  b-file), classifies what came back, and stores the answer with `db.set_review_live`: the three live
+  columns of that row and nothing else.
+- Each review checked is one log line, `daemon: review #N: <state> (<one sentence>)`, with
+  ``; the live entry no longer carries the keyword `more` `` or ``; the live entry is marked `dead` ``
+  added when the live entry shows it.
+- It runs under the writers' lock the daemon already holds, so the one-request-a-second limit, which
+  is counted per process, is kept.
+
+**Its cost**: two requests per open review, once per start, each waiting for the rate limit of one
+request a second. With one open review, as on this machine on 2026-11-25 (review #1; `oeisbot review
+list` that day), that is two requests a night once the table is migrated. With no open review it makes
+none (`test_the_real_review_check_asks_nothing_when_no_review_is_open`).
+
+**What it never does:**
+
+- It never moves a review's status and never touches `updated_at`. `live` in the row is a statement
+  about oeis.org; closing the review as `published` is the user's step
+  ([operations](operations.md#closing-a-review-whose-terms-are-published)).
+- It never retries. One try per review per night; a review that could not be checked keeps the answer
+  it had, with the time of that older answer.
+- It never ends a night. Each of these is a warning, and the sessions run:
+
+  | Warning | When |
+  |---|---|
+  | `the live check is skipped: the reviews table has not been migrated ...` | the database is from before the migration (above) |
+  | `review #N was not checked against oeis.org: <why>` | that one review could not be checked: oeis.org could not be read, the response was not the entry or not the whole b-file, or the review's own artifact cannot be used. The reasons are the ones `oeisbot review check` prints ([operations](operations.md#checking-a-review-against-oeisorg)). A fault of any other kind on one review is reported the same way with the exception's type, and the pass goes on to the next review |
+  | `the reviews' live check failed (<ErrorType>: ...); the night goes on` | a fault in the pass as a whole (`Daemon.check_reviews` catches everything) |
+
+- It writes nothing but those three columns: the b-file cache in `data/bfiles/` is not refreshed from
+  here (`livecheck.fetch` writes nothing).
+
+**Stopping.** The step is not started when a stop has already been asked for. Inside it, a stop is
+looked at between reviews (`should_stop=self.stopping.is_set`): the review in hand is finished and
+the rest are left. The requests themselves are not interruptible; what bounds them is in
+[known limitations](known-limitations.md#the-stored-live-check). A stop that arrives during the step
+means no session is started (`test_a_stop_that_arrives_during_the_review_check_means_no_session`).
+
+**"Once" means once per start, not once per night.** Nothing records that the check was made, so a
+daemon started twice in one night (by hand with `--window`, or restarted after a kill) checks twice.
+
+**In `--status` and on the dashboard.** While the step runs, `oeisbot daemon --status` says `daemon is
+running (pid N): checking reviews against oeis.org` (`daemon.describe`) and the dashboard line says
+`Daemon checking reviews against oeis.org` ([the dashboard line](#the-dashboard-line)). If the process
+is killed during it, the next `--status` says `last daemon: did not finish; it was checking reviews
+against oeis.org at ... UTC when its process ended` (since Part B's slice 3, 2026-11-25, uncommitted:
+until then `describe` worded `reviews` only for a running daemon and printed the state's own word
+here; the gap was found by that slice's mutation run),
+and the dashboard line says `... (it was checking reviews against oeis.org when its process ended)`.
+
+**It has not run on the real project**: no night has run with this code as this is written
+(2026-11-25, before the first night), and until the migration the step can only skip. The scheduled
+task runs the working tree, so the night of 2026-11-25 runs this step in its skipping form.
 
 ## The budget ladder
 
@@ -318,7 +428,11 @@ there is no `Budgets` field for the tier.
 
 The pool column is `data/item58/measure_pool.py` (read-only, the real `attempt.session_pool`) run on
 2026-11-23 against the live database, before any cooldown; `no_supported_program` is 1,430 at every
-tier and `verify_out_of_reach` is 383 at 60 s and 285 at 600 s.
+tier and `verify_out_of_reach` is 383 at 60 s and 285 at 600 s. **These are the pools of the 2026-09-17
+mirror. They were not re-measured after the user's sync of 2026-11-25**, which took the default-budget
+pool (60 s / 10,800 s, `oeisbot queue --limit 0`) from 3,359 to 3,367 and `no_supported_program` from
+1,430 to 1,455; the same script gives the new tier figures, and from the first night on they move
+with every sync and session.
 
 - **Every start begins at `base`.**
 - **It climbs** to the next tier only when the current tier's pool, after the cooldown, has nothing to
@@ -515,14 +629,14 @@ comes from the writers' lock.
 
 | Field | Meaning |
 |---|---|
-| `state` | `starting`, `sync`, `running`, `paused_disk`, `paused_ram`, `paused_machine` or `stopped` |
+| `state` | `starting`, `sync`, `reviews` (the [nightly review check](#the-nightly-review-check), since 2026-11-25), `running`, `paused_disk`, `paused_ram`, `paused_machine` or `stopped` |
 | `detail` | `building the pool` between sessions; what is short while paused; why it ended when `stopped`; otherwise null |
 | `a_number` | the sequence being attempted, or null |
 | `tier` | the tier of the session in hand |
 | `session` | written as null and never set to a session id in this version |
-| `synced_at` | when the mirror was last pulled (`daemon.pulled_at`: `meta.pulled_at`, else `meta.synced_at`), copied each time a pick starts; absent until the first pick |
+| `synced_at` | when the mirror was last pulled (`daemon.pulled_at`: `meta.pulled_at`, else `meta.synced_at`), copied each time a pick starts and, since the fix of 2026-11-25 described below (uncommitted), in the night's first beat too; in the committed code `11f027e` it is absent until the first pick |
 | `reviews_waiting` | how many reviews were at `new` or `reviewing` when this daemon started |
-| `warnings` | text the user should see without reading the log, kept for the night: a failed sync, a pending win without its file, a sequence held for `daemon_error`, a win cut short |
+| `warnings` | text the user should see without reading the log, kept for the night: a failed sync, a pending win without its file, a sequence held for `daemon_error`, a win cut short, and since 2026-11-25 a review that could not be checked against oeis.org or a live check skipped on an unmigrated database |
 | `progress_at` | UTC time of the main loop's last step. Only the main loop moves it |
 | `at` | UTC time the file was written. The second thread moves it too, so `at` fresh and `progress_at` old means the main loop is inside one long call |
 | `pid` | the daemon's process id |
@@ -542,12 +656,16 @@ window 22:00-08:00, closes 2026-11-24T08:00 local time; mirror last synced 2026-
 last step 2026-11-24T03:12:40+00:00 UTC; heartbeat 2026-11-24T03:13:05+00:00 UTC
 ```
 
-(an illustration of the format in `daemon.describe`, not captured output). While stopping, a line
+(an illustration of the format in `daemon.describe`, not captured output). In place of `running
+A123456 at tier base` the first line says `syncing the mirror` during the sync and `checking reviews
+against oeis.org` during [the nightly review check](#the-nightly-review-check). While stopping, a line
 `stop asked for N s ago (...); still finishing` comes directly after the first; one `warning:` line per
 warning comes at the end. When
 none is running it says `daemon is not running`, names any other command holding the lock, and gives
 the last daemon's end: `stopped at ... UTC (<reason>)`, or `did not finish; it was <state> at ... UTC
-when its process ended. The next start tidies up after it`. **When none is running and it is not
+when its process ended. The next start tidies up after it`, where `<state>` is `syncing the mirror`
+or `checking reviews against oeis.org` for those two states and the heartbeat's own word for any
+other (`running`, `paused_disk`). **When none is running and it is not
 armed**, a line of its own comes directly after the first. On this machine on 2026-11-23, where no
 daemon has run and none is armed, `daemon.describe` gives (read from the code; the command was not
 run for this page):
@@ -559,6 +677,31 @@ no daemon has run here yet
 ```
 
 While a daemon is running the text says nothing about arming.
+
+Since 2026-11-25 the machine is armed and one daemon has run, so the command there prints instead
+(run that day, before the first night):
+
+```
+daemon is not running
+last daemon: stopped at 2026-11-25T16:30:31+00:00 UTC (ended at once from the console)
+```
+
+**`mirror last synced unknown` until the first pick (observed 2026-11-25).** In the committed code
+(`11f027e`) the heartbeat gets its `synced_at` field only in the beat written when a session takes a
+pick in hand (`Daemon._sessions`, the `self.beat(state="running", ..., synced_at=pulled_at(self.conn))`
+call), and `describe` prints `beat.get('synced_at') or 'unknown'`. So
+during the sync, and until the night's first pick, `--status` on a running daemon ends its second
+line with `mirror last synced unknown` although `meta.pulled_at` holds the time. The user saw exactly
+that during the watched run of 2026-11-25. It is a wrong word on the console and nothing else: the
+stale-mirror rule and the cooldown read the database, not the heartbeat. **Fixed 2026-11-25,
+uncommitted**: `Daemon.run` passes `synced_at=pulled_at(self.conn)` to its first beat as well
+(`git diff oeisbot/daemon.py`), so the field is there from the first beat of a night and the beat
+written for the sync carries it. The test is in `tests/test_daemon.py`,
+`test_a_failed_sync_is_a_warning_and_the_night_goes_on`: the beat in state `sync` holds the time of
+the last pull, and `daemon.describe` of that beat says `mirror last synced 2026-11-20` (it passed in
+the whole-suite run of 2026-11-25, 1121 passed). `unknown` is left for a database with neither
+`pulled_at` nor `synced_at`. The scheduled task runs the working tree, so the night of 2026-11-25 runs
+with the fix whether or not it is committed by then.
 
 ## The log
 
@@ -578,6 +721,15 @@ waits for the lock, and only while its window is open ([one night](#one-night-in
 `fetch-bfiles`, `setup`, `snapshot`. The daemon takes the same lock itself. Never refused: `stats`,
 `queue`, `pick`, `attempts`, `model-check`, `review list`, `review set`, `dashboard`, and
 `daemon --status`, `--stop`, `--arm`, `--disarm` and `--task-xml`.
+
+**One subcommand outside `cli.LOCKED` takes the lock all the same: `review check`** (since 2026-11-25,
+uncommitted). It contacts oeis.org, so `cli._review_check` takes `lock.writer("review check")` inside
+its own handler and is refused while a daemon or a locked command runs. The lock in `cli.main` is keyed
+on the top-level command, and `review` must stay out of `LOCKED` so that `review list` and `review set`
+go on working during a night (`tests/test_livecheck.py`,
+`test_the_command_is_refused_while_a_daemon_holds_the_lock_and_list_and_set_are_not`). The one-time
+migration script takes the lock too, as `migrate`, when it is aimed at the real database
+([operations](operations.md#migrating-the-reviews-table-once)).
 
 **Why.** Three things break when two such processes overlap:
 
@@ -605,7 +757,10 @@ operating system holds it, a process that ends in any way releases it: there is 
 process id to guess about. The holder writes a description into the same file (`pid`, `command`,
 `started_at` in local time) and empties it on the way out. The description decides nothing: it can be
 stale or empty, and `lock.held()` asks the lock instead, by taking it for an instant and giving it
-back. `held()` creates no file, which is what lets the read-only dashboard call it. `lock.writer` tries
+back. `held()` creates no file, which is what lets the dashboard's status line call it on every poll (a
+poll is a GET, and a GET must write nothing; the dashboard's only writes are the three POSTs of its
+To submit page, of which "Check now" takes this same lock without waiting and is answered 409 while
+the daemon holds it). `lock.writer` tries
 5 times 0.05 s apart before refusing and `held()` looks 3 times 0.02 s apart before saying yes, because
 a probe holds the lock for that instant.
 
@@ -669,8 +824,18 @@ Notes:
   ([arming](#arming)).
 - If another locked command is still running when the task fires, the daemon waits for it, trying
   every minute until the window closes ([one night](#one-night-in-order), step 1).
-- **Not tried.** The task has never been imported on this machine, so `schtasks` has not been seen to
-  accept the file, and the sandbox has not been run under the task.
+- **Imported on 2026-11-25, by the user.** `schtasks /create` answered with its success message ("SUCCESS: ...") for the file
+  `write_task` wrote (the user's pasted output), so `schtasks` accepts the definition. `schtasks /query
+  /tn "OEISBot daemon" /v /fo list` (read-only, run that day) shows `Status: Ready`, `Schedule Type:
+  Daily`, `Start Time: 10:00:00 PM`, `Logon Mode: Interactive only`, the user as `Run As User`, `Task
+  To Run: ...\.venv\Scripts\pythonw.exe -m oeisbot.cli daemon --window 22:00-08:00`, and `Next Run Time:
+  11/25/2026 10:00:00 PM`. "Allow wake timers" was read as enabled on AC and on battery (`powercfg /q
+  SCHEME_CURRENT SUB_SLEEP`, value 1; the user's session). The generated `oeisbot-daemon.xml` sits at
+  the repository root, untracked and left out of git on purpose.
+- **Still not tried**: the task has not fired yet (its first start is 2026-11-25 at 22:00), so the
+  wake, `pythonw` under the task and **the sandbox under the task** are all unseen;
+  `tests/test_sandbox.py` has not been run under it (the plan's A5). Until 2026-11-25 the task had
+  never been imported at all.
 
 ## The dashboard line
 
@@ -681,8 +846,19 @@ database is not opened. The page shows one line under the header on every tab (`
 The answer carries `armed`; when no daemon is running and it is false, the line says `Daemon is not
 armed, so a start will do nothing (oeisbot daemon --arm allows it)` before anything else it would have
 said, with `; last night: <why it ended>` added when the last heartbeat is `stopped`.
-**It has not been seen in a browser** (2026-11-23); its logic has 12 node tests (the `test(` calls
-at the start of a line in `dashboard/test/daemonline.test.ts`, counted 2026-11-23).
+**It was first seen in a browser on 2026-11-25, in that "not armed" wording only** (one screenshot,
+dark theme, after the server was restarted and before the user armed the daemon); the armed, running
+and stopped wordings have not been looked at, and it had not been seen at all before that day. Its
+logic has 13 node tests (the `test(` calls
+at the start of a line in `dashboard/test/daemonline.test.ts`, counted 2026-11-25; 12 until that day).
+The thirteenth is for the state `reviews` (history item 58, Part B, slice 2): a running daemon in
+that state reads `Daemon checking reviews against oeis.org`, and one whose process ended in it reads
+`Daemon is not running, and its last run did not finish (it was checking reviews against oeis.org when
+its process ended)`; the same table of words (`ENDED_WHILE`) now gives `syncing the mirror` for a
+process that ended in its sync, where the line used to print the bare state. The built page in
+`oeisbot/dashboard/static/` is dated Nov 23 (`ls -l` on 2026-11-25) and `daemonline.ts` Nov 25, so the
+page served today does not have this wording: it needs `npm run build`, which was not run for this
+page, and the wording has not been seen in a browser.
 
 ## Exit codes
 
@@ -700,12 +876,17 @@ A kill has whatever code the killer gives it.
 
 ## Before the first night
 
-None of these has been done (2026-11-23). Each is the user's call, and **step 3, arming, is the
+**On this machine, as of 2026-11-25: steps 1, 3, 5 and 6 are done, step 4 was made and did not reach
+a session, and the first night is that evening.** None had been done on 2026-11-23, when the list was
+written; it is kept as written, as the checklist for any machine, with what happened here added to
+each step. Each is the user's call, and **step 3, arming, is the
 user's alone**: an agent does not run it even when asked to "start the daemon" in passing; it asks.
-The same steps, with the commit decision and the other things that wait on the user, are one ordered
+What still waits on the user here is one ordered
 list in [status](status.md#the-users-next-steps-in-order).
 
-1. **Run `oeisbot sync` once by hand.** The mirror was last synced 2026-09-17 (`meta.synced_at`
+1. **Run `oeisbot sync` once by hand.** *Done here 2026-11-25: `oeisdata be2f360122: 27083 candidates
+   with keyword 'more'; 296 no longer 'more'`, `pick snapshot #2 stored (3367 candidates)`, and
+   `meta.pulled_at` is `2026-11-25T16:14:56+00:00`.* As written before it: The mirror was last synced 2026-09-17 (`meta.synced_at`
    `2026-09-17T18:31:41+00:00`, commit `9566689`; read from the database and `git rev-parse` on
    2026-11-23), and by the build notes (`data/item58/slice3.md`) the fetch-and-reset path has never
    run on this mirror. Doing the first one at a console means a person sees it. Run it with the pull,
@@ -713,23 +894,35 @@ list in [status](status.md#the-users-next-steps-in-order).
    moves `synced_at` and would make the old mirror look fresh to the daemon. Until a pull succeeds,
    the stale-mirror rule also keeps the daemon at `base`.
 2. **Check the disk.** The daemon pauses under 10 GiB free on the data drive. `C:` had 31 GB free on
-   2026-11-23 (`df`); on 2026-11-18 it was under the sandbox's own 8 GiB reserve.
-3. **Arm it: `.venv\Scripts\oeisbot daemon --arm`.** Until this is done every start below, and every
+   2026-11-23 (`df`); on 2026-11-18 it was under the sandbox's own 8 GiB reserve. *Not re-read on
+   2026-11-25.*
+3. **Arm it: `.venv\Scripts\oeisbot daemon --arm`.** *Done here by the user on 2026-11-25 at 11:28
+   local time (`data/daemon/armed`).* Until this is done every start below, and every
    start by the scheduled task, logs `not started: not armed` and exits with code 2
    ([arming](#arming)). It prints `armed (...\data\daemon\armed): ...`, and `--status` then no longer
    has its `not armed` line. `--disarm` takes it back at any time.
 4. **Run it once in the foreground** for a short window and watch it:
    `.venv\Scripts\oeisbot daemon --window HH:MM-HH:MM`, then `--status` from a second prompt, then
    `--stop`. Check the log in `data/daemon/` and that the stopped run's row says `interrupted`.
+   *Made here on 2026-11-25 with `--window 11:00-12:00`, and it did not get that far: the `--stop`
+   came while the sync's fetch was running, which does not look at a stop request, and the run was
+   ended by a second Ctrl-C (exit code 130) before any session started. No attempt row was written,
+   so no `interrupted` row has been seen yet; the first will come from a real night. To make such a
+   run reach a session quickly, start it with `--no-sync` when the mirror has just been pulled, or
+   wait out the sync (a fetch and about 70 s of reading the mirror) before `--stop`.*
 5. **Restart the dashboard server** (port 8765) so that it has `/api/daemon`, and look at the line.
-   Against a server started before item 58 the line reads `Daemon status unavailable`.
+   Against a server started before item 58 the line reads `Daemon status unavailable`. *Done here on
+   2026-11-25, before the arming: the line was seen in its "not armed" wording.*
 6. **Write and import the task** as above and check "Allow wake timers". The sandbox has only ever been used
    from an interactive session; the plan (`data/item58/plan.md`, A5) is to run `tests/test_sandbox.py`
    under the task before trusting it, and that has not been done. The task may be imported before
-   step 3: unarmed, it only writes its one log line a night.
+   step 3: unarmed, it only writes its one log line a night. *Imported here on 2026-11-25, wake timers
+   read as allowed ([the scheduled task](#the-scheduled-task)); `tests/test_sandbox.py` under the task
+   is still not done.*
 7. Know that the first night's Pick-map snapshot is taken at `base` budgets (60 s / 1,800 s) while
    snapshot #1 was taken at the defaults (60 s / 10,800 s), so the map shows its budget-change notice
-   once.
+   once. *Since the sync of 2026-11-25 the newest snapshot is #2, also at the defaults (read from
+   `pick_snapshots.budgets`), so this still holds for the first night here.*
 
 ## Constants
 

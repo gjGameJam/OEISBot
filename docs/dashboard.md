@@ -1,7 +1,26 @@
 # Dashboard
 
-A read-only web view over the database: FastAPI backend (`oeisbot/dashboard/app.py`) and React frontend
+A web view over the database: FastAPI backend (`oeisbot/dashboard/app.py`) and React frontend
 (`dashboard/`).
+
+**What it reads and what it writes.** Every GET reads and writes nothing: each opens a `mode=ro`
+connection, or none. Until 2026-11-25 that was the whole of it, and this page began "A read-only web
+view". Since history item 58, Part B, slice 3 (built that day, uncommitted) there are **three
+requests that write, all POSTs under `/api/reviews/{id}/`, and each writes one row of `reviews` and
+nothing else**:
+
+| Request | What it writes | Through |
+|---|---|---|
+| `POST /api/reviews/{id}/status` | the review's `status`, `note` and `updated_at` | `db.set_review_status` |
+| `POST /api/reviews/{id}/check` | the review's `live_checked_at`, `live_state` and `live_last_index`, after two GET requests to oeis.org | `livecheck.check_review`, which stores through `db.set_review_live` |
+| `POST /api/reviews/{id}/publish` | the review's `status` (`published`), `note` and `updated_at` | `db.publish_review` |
+
+They exist for the To submit tab ([below](#the-to-submit-tab-slice-4)), and every one must first
+pass one guard, `app.write_refusal` ([safety properties](#safety-properties)). **Nothing in the
+dashboard submits anything to oeis.org**, and the only requests it can cause are the check's two GETs
+([invariant 1](development.md#invariants)). **On this machine, on 2026-11-25, the real database is
+not migrated**, so `check` and `publish` answer 409 there and only `status` can write; no button has
+been pressed against it.
 
 ## Running it
 
@@ -14,20 +33,26 @@ cd ..
 .venv\Scripts\oeisbot dashboard --host 127.0.0.1 --port 8765
 ```
 
-Without a build, `oeisbot dashboard` says so and serves only the API (interactive API docs at
-`/api/docs`; `/` is then a 404 that names the build command). The frontend can be built while the server
+Without a build, `oeisbot dashboard` says so and serves only the API (`/` is then a 404 that names
+the build command). **There are no interactive API docs since 2026-11-25**: `/api/docs` is a 404
+(`docs_url=None`), for the reason given under [the API](#api); the machine-readable description
+stays at `/api/openapi.json`. At start the command prints `OEISBot dashboard on http://<host>:<port>
+(it reads; its To submit page can mark, check and close a review, and submits nothing)`, and it
+starts uvicorn with `proxy_headers=False` ([safety properties](#safety-properties)). The frontend can be built while the server
 runs: the page and its assets are looked for at each request. The dashboard needs the `dashboard` extra (`fastapi`, `uvicorn`), which the `dev` extra
 includes.
 
 For frontend development run `oeisbot dashboard` and, separately, `npm run dev` in `dashboard/`. Vite
 proxies `/api` to `127.0.0.1:8765`.
 
-It can run while a session is writing: SQLite WAL lets it read mid-write.
+It can run while a session is writing: SQLite WAL lets it read mid-write. Its own three writes need
+SQLite's write lock for a moment each, and answer 503 "try again" when another writer has it.
 
 ## Views
 
 Tabs are addressable by URL hash (`#estimator`, `#pickmap`, `#queue`, `#attempts`, `#reviews`,
-`#history`); choosing a tab adds a browser-history entry, and an address with no fragment or an unknown
+`#submit`, `#history`; the seventh, To submit, was added by history item 58, Part B, slice 4 and sits
+between Review inbox and Run history, `TABS` in `main.tsx`); choosing a tab adds a browser-history entry, and an address with no fragment or an unknown
 one is corrected in place to the first tab. **From the keyboard the row of tabs is one Tab stop**, on the
 selected tab: Left and Right move the focus along the row and wrap at its ends, Home and End go to the
 first and last, and Enter or Space opens the focused tab (`tabs.tabAfter`, `lib.tabKeys`; item 57). Moving
@@ -52,8 +77,11 @@ answer, which `useApi` would otherwise leave on screen: a "Daemon running ..." l
 gone away would read as current. The words are decided by
 `daemonLine` in `src/daemonline.ts`, and the tone is carried by a dot and the rule down the left side,
 never by text colour. The line is deliberately not a live region: its text carries a ticking "N min
-ago", which a screen reader would read out again every minute. **It has not been seen in a browser**
-(2026-11-23): only `daemonLine` is tested,
+ago", which a screen reader would read out again every minute. **It was first seen in a browser on
+2026-11-25, and only in its "not armed" wording** (one screenshot, dark theme, Estimator tab, after the
+server was restarted from the tree that has `/api/daemon` and before the user armed the daemon); the
+other wordings and tones in the table below have not been looked at, and its layout and contrast have
+had no review. It had not been seen at all on 2026-11-23. Only `daemonLine` is tested,
 by the 12 node tests in `test/daemonline.test.ts` (the `test(` calls at the start of a line, counted
 2026-11-23; the 12th is the not-armed line), and a server started before item 58 has no
 `/api/daemon`, so against such a server the line reads `Daemon status unavailable`.
@@ -361,7 +389,8 @@ The candidate pool as selection sees it, before the last check a session applies
   programs, known terms, b-file status, extension credits, search flag. **Sorting reorders the rows that
   were sent, not the whole queue** (5,313 with a PARI program on 2026-11-23, the PARI pool's 3,359 plus
   the 1,954 a session leaves out; it was 5,315 until history item 58 took out the two sequences with a
-  rejected review; of these the 2,000 most likely
+  rejected review, and it is 5,354 since the sync of 2026-11-25, 3,367 plus 1,987 by `oeisbot queue
+  --limit 0` that day; of these the 2,000 most likely
   are sent), and at α 0 every sequence is equally likely, so which 2,000 are sent is arbitrary; the caption
   says both.
 - Sequences with an open review, a rejected review (since history item 58) or a `recheck_pending` win
@@ -391,9 +420,12 @@ What to fix next.
 
 ### Review inbox
 
-Runs that produced new terms, open reviews first.
+Runs that produced new terms, those waiting for a person first (`new`, then `reviewing`, then the
+rest, newest first: the order `/api/reviews` sends).
 
-- **Tiles**: counts by status.
+- **Tiles**: counts by status, five since history item 58, Part B, slice 4: New, Reviewing,
+  Submitted, **Published** and Rejected (`ReviewsView` in `views.tsx`). A `published` review is drawn
+  set apart like a rejected one (the class `closed`).
 - **A rejected review is set apart** (a rule down its left side, a red pill) **and shows its note**, which is
   where the rejection says why; `oeisbot review list` prints the note, and until item 56 this page dropped it,
   so reviews #2 and #3 read "200 new terms" under a caption about successes.
@@ -408,7 +440,14 @@ Runs that produced new terms, open reviews first.
 - **Files**: buttons open the artifact's text files (`.md`, `.txt`, `.csv`, `.json`, `.gp`, `.py`) in
   an inline viewer, which starts empty for each file (it used to show the last file's text while the next
   one loaded).
-- **Read-only**: the page shows the command to change status (`oeisbot review set <id> ...`).
+- **This tab only shows.** Its caption no longer says the page is read-only (it did until slice 4):
+  it says `The dashboard never submits anything. This page only shows: the To submit tab is where a
+  result is checked, marked and closed, and oeisbot review set <id> <status> changes a status from a
+  terminal (and is the only way to reopen one).` It has no button that writes.
+
+**The To submit tab is where a review is acted on** (history item 58, Part B, built in four slices
+on 2026-11-25, uncommitted): [its own section](#the-to-submit-tab-slice-4). The inbox does not show
+the stored live answer; the To submit card does.
 
 ### Run history
 
@@ -437,12 +476,33 @@ sequences were skipped" chart, and the Sessions table's Attempts column (`sessio
 
 ## API
 
-All endpoints are `GET`, return JSON (except file contents), and open a fresh read-only connection
-(`/api/daemon` opens none). A
-missing database returns 503 (not from `/api/daemon`, which does not need one), and so does a Pick map pool that cannot be built (below). A number out of
-its range is a 422 (FastAPI's validation), a request addressed to a host name the server does not answer to
+**Every endpoint but three is a `GET`.** The GETs return JSON (except file contents and the b-file
+download) and open a fresh read-only connection (`/api/daemon` opens none). The three others are the
+POSTs at the end of the table, which write (history item 58, Part B, slice 3; until then this
+sentence read "All endpoints are `GET`"). A
+missing database returns 503 (not from `/api/daemon`, which does not need one), and so does a Pick map pool that cannot be built (below). A request addressed to a host name the server does not answer to
 is a 400, and an API request a browser says another page made is a 403 (both under
 [safety properties](#safety-properties)).
+
+**A body or a parameter that is not what a route takes is a 422 that does not repeat the input**
+(`app.invalid`, since slice 3; it applies to every route, the GETs' numbers out of range included).
+The body is `{"detail": [{"loc": [...], "msg": "..."}, ...]}`: for each fault, where it is (`["path",
+"review_id"]`, `["body", "note"]`) and pydantic's sentence about it, and never the value that was
+sent. FastAPI's own 422 echoes the input back, megabytes of it when megabytes were sent, and could
+not be written at all for a `NaN` or a lone surrogate, which was a 500. The response carries
+`Cache-Control: no-store` and `nosniff`.
+
+**There is no `/api/docs` any more** (`docs_url=None` since slice 3; ReDoc was already off).
+Swagger UI is a page served from this origin that loads its script from a CDN, so that script would
+be "the dashboard's own page" to every check a write must pass. The description at
+`/api/openapi.json` stays. `test_only_the_root_is_the_page_and_everything_unknown_is_a_404` holds
+all three: `/api/docs` is a 404, `/api/openapi.json` a 200, and `/` carries `no-cache` (the first
+mutant of the `slice3` set puts the docs page back and is killed).
+
+**The page file is served `Cache-Control: no-cache`** (`app.spa`, 2026-11-25): the browser asks each
+time whether `index.html` has changed. Its scripts carry a hash in their names and can be kept, but
+this file names them, and a browser that kept it went on showing the page from before a rebuild (seen
+that day: the new tab appeared only on a hard reload).
 
 | Endpoint | Parameters | Returns |
 |---|---|---|
@@ -451,17 +511,41 @@ is a 400, and an API request a browser says another page made is a 403 (both und
 | `/api/estimator` | | `points`: prediction rows with a positive prediction and an actual or censored time, joined with sequence and strategy, each with `finished` (it has a positive actual time; a zero is not one), `fit_trustworthy` and `rate_drift` (null on a row stored before the fit's own verdict was kept); `stats`: `finished`, `censored`, `within_2x`, `median_ratio`, `mean_abs_log10_error`, `in_reported_range_2x`, `underestimated_censored` |
 | `/api/queue` | `alpha` (1.0; 0 to 6, as the Pick map's), `pari_only` (true), `limit` (500; 0 to 30,000), `sort` (`weight`, `difficulty`, `a_number`) | `total`, `alpha`, `rows` with difficulty, weight, pick probability, languages, keywords, b-file status, known terms, credits, search flag |
 | `/api/attempts` | `failure_mode` (`none` selects runs with no stop reason), `outcome`, `strategy`, `limit` (300; 0 to 5,000) | `rows` (newest first, each with `win_rejected`: an `extended` run that is not a win, and `review_refused`: for such a run that was never given a review, the number of the rejected review that stood in the way, or `true` when the row does not record a whole number; null otherwise), `total` (how many match in all), `failure_counts` (non-skip; a missing reason under `none`), `skip_counts`, `outcome_counts`, `strategies` |
-| `/api/reviews` | | `rows`, ordered new, then reviewing, then the rest, newest first; each with `status`, `note`, attempt facts (`strategy`, `program_origin`, `new_terms`, `runtime_s`, ...), sequence name, `files`, `weak_verification`, `rewrites`, `below_bound` (the published bound a new term lands below, or null) |
+| `/api/reviews` | | `rows`, ordered new, then reviewing, then the rest, newest first; each with `status`, `note`, attempt facts (`strategy`, `program_origin`, `new_terms`, `runtime_s`, ...), sequence name, `files`, `weak_verification`, `rewrites`, `below_bound` (the published bound a new term lands below, or null). Since history item 58, Part B, slice 2 (2026-11-25, uncommitted) each row also has `live_checked_at`, `live_state` and `live_last_index`, the stored live check as the `reviews` row holds it, and the answer has a second key beside `rows`: `migrated`, whether this database's `reviews` table has those columns (`db.reviews_migrated`). **On a database from before the migration the three fields are sent as nulls and `migrated` is false**, so the page gets one shape and can tell "never checked" from "cannot be checked here". That is the answer the real database gives until the user runs the migration ([operations](operations.md#migrating-the-reviews-table-once)) |
 | `/api/reviews/{id}/files/{name}` | `id` from 1 to 2⁶³ − 1 | plain text of one artifact file |
+| `/api/reviews/{id}/submission` | `id` from 1 to 2⁶³ − 1 | the "To submit" card for one review, as JSON, with `Cache-Control: no-store` (history item 58, Part B, slice 1; fields [below](#the-to-submit-card-item-58-part-b-slice-1)). A review that does not exist is a 404; a review whose result cannot be pasted still gets a 200, with the reasons in `blocked` |
+| `/api/reviews/{id}/bfile` | `id` as above; `eol` (`crlf`, the default, or `lf`; anything else is a 422); `expect` (optional: 64 lower-case hexadecimal digits, the SHA-256 the card gave for this download; any other form is a 422) | the b-file to upload, as bytes: `Content-Type: text/plain; charset=us-ascii`, `Content-Disposition: attachment; filename="b<number>.txt"`, `Cache-Control: no-store`. A **409** with `detail` `not offered for download: <the first reason>` while anything blocks the card, and when `expect` is given and is not the hash of the bytes the folder now gives; a 404 for a review that does not exist |
 | `/api/history` | `session_limit` (100; 0 to 5,000) | `days` (per UTC day: runs, `wins`, `rejected_wins`, skipped, machine hours); `sessions` (the latest, with `wins` and `rejected_wins` counted from their attempts); `sessions_total` |
 | `/api/pickmap` | `pool` (`pari` or `model`, default `pari`; anything else is a 422), `alpha` (1.0; outside 0 to 6, or `nan`, is a 422), `refresh` (false: rebuild the live pool now instead of using the cache) | `pool`, `alpha`, `n`, `bands` (per non-empty band: `band`, `label`, `n`, `share`), `built_at`, `age_s`, `note` (what the pool left out), `running_session`, `snapshots` (how many are stored for this pool), `baseline` (`id`, `taken_at`, `n`, `session_id`, `budgets_differ`, `rules_differ`; null when there is nothing to compare with), `entered` (`n`, `share`), `gone` (`n`, `share`, `reasons`, `top`), `rows` (largest first: `a`, `name`, `d`, `band`, `p`, `p0`, `ratio`, `new`). **When the live pool cannot be built** (any exception from `session_pool`, a locked or unreadable database among them) the answer is a 503 with the body `{"error": "pool_build_failed", "reason": "<ExceptionType>: <message>"}` (the message on one line, cut at 200 characters) and the traceback goes to the `oeisbot.dashboard` logger; nothing is cached for it. A missing database keeps FastAPI's own 503 body (`no database at …`), which the tab shows as `Could not load: …` (also with the retry button) |
+| **`POST /api/reviews/{id}/status`** | `id` from 1 to 2⁶³ − 1; a JSON body `{"status": "reviewing" \| "submitted" \| "rejected", "note": text or null}`, no other key (`StatusBody`, `extra="forbid"`); the note at most 2,000 characters (`MAX_NOTE_CHARS`) | `{"id", "status"}` with `Cache-Control: no-store`. Moves the review to that status, from the statuses `PAGE_MOVES` allows; details [below](#the-three-writes-slice-3) |
+| **`POST /api/reviews/{id}/check`** | `id` as above; the body `{}` and nothing else (`NoBody`) | `{"id", "state", "last_index", "detail", "notes"}`, the live check's answer, stored on the review. Takes the writers' lock without waiting; a held lock is a 409 whose body is `{"detail": <the lock's sentence>, "reason": "lock_held", "holder": <the holding command's name, or null>}` |
+| **`POST /api/reviews/{id}/publish`** | `id` as above; `{"note": text or null}`, no other key (`NoteBody`) | `{"id", "status": "published"}`. The checked close, `db.publish_review` with `livecheck.mirror_behind` |
+
+The three POSTs answer, besides their 200: **400** for another host name; **403** from `write_refusal`
+(a wildcard host, a client that is not this machine, a missing or other `Sec-Fetch-Site`); **415**
+for a body not declared `application/json`; **411** for no usable `Content-Length` and **413** for
+one over 16,384; **422** for a body or id of the wrong shape, a note with a character that does not
+show, and a rejection without a note; **404** `no such review`; **409** for a move the page may not
+make, a second `submitted` review of a sequence, a closed review given to `check`, an unmigrated
+database given to `check` or `publish`, a held writers' lock, and each condition `publish` refuses
+on; **502** when oeis.org gave no answer that could be read (nothing is stored); **503** for no
+database, an empty or unusable file, a database another writer holds, and a lock file that cannot be
+opened. Any other method on those paths is refused by the same guard or is a 405.
 
 ### Safety properties
 
-- **Never writes the database.** Every query runs on a `mode=ro` connection. (SQLite itself rewrites the
+- **A GET never writes the database, and exactly three routes are not GETs.** Until 2026-11-25 this
+  bullet read "Never writes the database"; it is now true of every GET and false of the three POSTs,
+  which the next bullets cover. Every GET's query runs on a `mode=ro` connection. (SQLite itself rewrites the
   `-shm` file beside a WAL database on every read: [known limitations](known-limitations.md#the-pick-map).)
-  `tests/test_dashboard.py` checks the
-  database file is unchanged after calling the seven JSON endpoints (not the file endpoint), that every
+  **`test_the_write_routes_are_exactly_these_three_and_every_other_route_only_reads` enumerates the
+  routes from the app itself**: those that take any method other than GET and HEAD must be exactly
+  `/api/reviews/{review_id}/check`, `/publish` and `/status`, and every GET route is called once and
+  must open only read-only connections and leave the database file's modification time and every
+  file under the test's home unchanged. A fourth write therefore fails that test until it is named
+  there, and a new GET is proved read-only by it without being listed by hand. The older
+  `test_api_never_writes` still checks that the
+  database file is unchanged after calling seven JSON endpoints (`/api/pickmap` twice; not the file endpoint), that every
   connection they opened was read-only (a spy on `db.connect`, which also covers the Pick map's pool build
   and the start-up warm-up), and that the read-only connection refuses an `UPDATE`. The Pick map reads
   the snapshot tables but never writes them; only `oeisbot run`, `oeisbot snapshot`, `oeisbot sync` and
@@ -471,7 +555,77 @@ is a 400, and an API request a browser says another page made is a 403 (both und
   refusals below.
 - **Artifact files are confined.** The artifact folder must resolve inside `artifacts/`, and the file
   name must be one of that folder's own text files. Tested: path traversal (`..%2F...`, `..\...`) and
-  unknown names return 404.
+  unknown names return 404. **Since 2026-11-25 a stored path that cannot be a path is "no folder", not
+  a 500** (`app._artifact_dir`): something that is not text, an empty string, more than 1,024
+  characters, a NUL, a stream name such as `artifacts::$DATA`, and anything else for which resolving
+  raises `OSError` or `ValueError`. **A path that starts with two slashes of either kind is refused
+  before it is resolved**, because resolving a UNC path asks the server it names (`\\server\share\x`,
+  `//server/share/x`, `\\?\C:\Windows`; a test replaces `Path.resolve` with a failure and gets `None`
+  for each). The three routes that use the function all gained this: `/api/reviews` lists no files for
+  such a row, the file route answers 404, and the card says `the artifact folder was not found`
+  (`test_an_artifact_path_that_is_not_a_folder_under_artifacts_gives_a_blocked_card_and_no_file`, 13
+  stored paths). The confinement is of the folder, not of each file in it:
+  [known limitations](known-limitations.md#the-to-submit-card).
+- **The two card endpoints read and nothing else** (history item 58, Part B, slice 1).
+  `test_the_card_endpoints_read_only_and_keep_the_api_guard` calls `/api/reviews/1/submission` and the
+  download in both line endings and checks that every connection opened was read-only (the same spy on
+  `db.connect`), that no file anywhere under the test's home was created or changed in size or
+  modification time (SQLite's `-shm` and `-wal` left out), that each is refused for another host and
+  for another page, and that a POST to either is a 405. `oeisbot/submission.py` holds no function
+  that makes a request, which two tests in `tests/test_submission.py` pin (below). Slices 1 and 2 left the
+  invariant "the dashboard is read-only" as it was: the card's endpoints only read the stored live
+  check (`test_a_database_from_before_the_migration_still_serves_every_review_endpoint`
+  also checks that serving the review endpoints leaves an unmigrated database's file unchanged).
+  **Slice 3 changed the invariant**: the stored check is now also made and written by the server, in
+  `POST .../check`, and the next bullets are the new rule.
+- **The three writes change one review and nothing else** (history item 58, Part B, slice 3). `status`
+  and `publish` change that row's `status`, `note` and `updated_at`; `check` changes its three live
+  columns. The tests compare the row before and after column by column and compare every row of
+  every other table (`everything_but_reviews`). Each request opens one writable connection and
+  closes it (`app._writing`); every other route keeps `ro()`. A body can name nothing else: each
+  model forbids unknown keys, so `{"status": "reviewing", "artifact_path": "C:\\"}` is a 422.
+- **A write must pass `app.write_refusal` first, in the middleware, before any endpoint runs and
+  before the body is read.** It is called for every request whose method is not GET or HEAD, on any
+  path, so no endpoint can forget it. The host-name check comes before it (a 400). Its conditions, in
+  the order they are tested, with the door each closes:
+
+  | Condition | Refusal | What it closes |
+  |---|---|---|
+  | the host check is on (`ALLOWED_HOSTS` is not `None`, which a wildcard `--host` makes it) | 403 `this server was started on a wildcard host and accepts no writes` | without the name check a page on another site can reach the server under a name of its own (DNS rebinding) and be "same-origin" to itself |
+  | the client's address is in `WRITE_CLIENTS` (`127.0.0.1`, `::1`); a request with no client address is refused | 403 `writes are accepted from this machine only` | another machine, whatever name it used. The address is the socket's: uvicorn is started with `proxy_headers=False`, because its default takes the address from `X-Forwarded-For` whenever `FORWARDED_ALLOW_IPS` trusts the peer |
+  | `Sec-Fetch-Site` is **present** and, trimmed and lower-cased, exactly `same-origin` | 403 `writes are accepted from the dashboard's own page only` | a page on another site (`cross-site`), on another port of this machine (`same-site`), an address typed in (`none`), and a script or form that sends no such header. A GET tolerates the header's absence, for curl; a write does not. A page's script cannot set this header |
+  | the content type, before any `;`, is exactly `application/json` | 415 `a write must be sent as application/json` | a form on another site: it cannot send that type without a preflight, and no preflight is ever answered (an OPTIONS request is refused here with a 403 and no CORS header) |
+  | `Content-Length` is ASCII digits | 411 `a write must say how long its body is` | a body of unknown length |
+  | and at most 16,384 (`MAX_WRITE_BYTES`, 16 KiB) | 413 `a write's body is at most 16384 bytes` | megabytes sent to be parsed; a status and a 2,000-character note fit many times over |
+
+  After it, the middleware's older rule still applies to `/api` paths (any `Sec-Fetch-Site` but
+  `same-origin` or `none` is a 403). Refused requests open no database, take no lock and make no
+  request (`test_a_write_that_does_not_come_from_the_dashboards_own_page_is_refused` replaces all
+  three with failures). The server sends no CORS header on any response.
+- **What the write guard does not protect against** (each also in
+  [known limitations](known-limitations.md#the-dashboards-three-writes-and-the-to-submit-page)):
+  **any program running on this machine**, which can send the four headers (there is no secret; such
+  a program could also write the database file itself; the project's own sandboxed programs have no
+  network and cannot); a server started by another launcher than `oeisbot dashboard`, which does not
+  get `proxy_headers=False`; and a person at the keyboard, which is the point. It also makes two
+  things impossible that might be wanted: writing from another machine, and writing from a browser
+  that sends no `Sec-Fetch-Site`.
+- **A note is plain text** (`app._note`): stripped, stored as nothing when that leaves nothing, and a
+  422 naming up to five code points when it holds a character of Unicode category Cc (other than
+  line feed and tab), Cf, Cs, Co, Zl or Zp. `oeisbot review list` prints notes to a console, where
+  an escape sequence clears the screen or renames the window and a right-to-left override makes a
+  note read as something else; and a note that does not show must not satisfy "a rejection needs a
+  note".
+- **The page moves a review forward and never back** (`PAGE_MOVES`): to `reviewing` from `new`; to
+  `submitted` or `rejected` from `new` or `reviewing`; `published` only through `publish`. The check
+  is made inside the transaction that writes (`set_review_status(only_from=...)`), so two requests
+  cannot both pass it. Reopening a review, a `rejected` one above all (which lifts the refusal of
+  every later review for the sequence), is done at a console, and the 409 says so.
+- **Nothing here submits, and only `check` makes a request.**
+  `test_only_check_now_makes_a_request_and_the_server_has_no_way_to_send_anything_else` records the
+  URLs asked (`https://oeis.org/search?q=id:A...&fmt=text`, then the b-file's), finds none for
+  `status` and `publish`, and searches the source of `app.py` and `livecheck.py` for any other way
+  to open a connection.
 - **Only `/` is the page; every other path that no route claims is a 404** (history item 56). The tabs are
   addressed by the URL's fragment, which never reaches the server, so nothing else has a page behind it.
   `/api`, `/API/summary`, `/docs`, `/openapi.json` and `/index.html` used to come back as the page with a
@@ -498,13 +652,572 @@ is a 400, and an API request a browser says another page made is a 403 (both und
 
 The server binds to `127.0.0.1` by default and has no authentication. Do not expose it on a network.
 
+## The "To submit" card (item 58, Part B, slice 1)
+
+Built 2026-11-25, reviewed, uncommitted. **This is the server's half of the To submit page.** Part B
+is the dashboard's "To submit" page: one card per result that waits to be submitted by
+hand, with the lines to paste into oeis.org's own forms. It was built in four slices, all on
+2026-11-25 and all uncommitted: the card's contents, assembled on request and read-only (slice 1, this
+section); the stored live check, which the card reads (slice 2,
+[its own subsection](#the-stored-live-check-on-the-card-slice-2)); the three narrow write
+endpoints (slice 3, [below](#the-three-writes-slice-3)); and the page itself (slice 4,
+[below](#the-to-submit-tab-slice-4)). **A server started before this code does not have the
+endpoints** ([operations](operations.md#dashboard)). Nothing in this section sends anything to oeis.org:
+`oeisbot/submission.py` has no function that makes a request, and
+[invariant 1](development.md#invariants) is unchanged.
+
+Everything below was read from `oeisbot/submission.py` and `oeisbot/dashboard/app.py` on 2026-11-25.
+
+### How a card is made
+
+`GET /api/reviews/{id}/submission` reads three rows through one read-only connection
+(`app._submission_rows`: the review, the attempt it names, and the entry's row in `sequences`, which
+may be missing), finds the artifact folder (`app._artifact_dir`, which gives nothing for a path that is
+not a folder under `artifacts/`), reads the user's name (`submission.read_name`) and calls
+`submission.build`. `build` is `assemble` without its second result; `assemble` returns the card and
+the b-file terms it checked. Three rules hold throughout, each from a review finding of that day:
+
+- **The folder is read once.** The b-file is parsed one time per request, and the download is made
+  from those parsed terms and from nothing else. The card carries the size and the SHA-256 of each
+  download, so that the page can ask for exactly the bytes it described (`expect`).
+- **A term is never turned into a number.** Its text is checked to be one canonical decimal integer
+  (no leading zero, no `-0`, no `+`) and is then carried as text, to the DATA line, to the card and to
+  the download. `int()` and `str()` cost the square of the digit count and the server has one thread
+  for this; a browser's numbers stop at 2^53 anyway. Sizes are capped for the same reason: a b-file of
+  more than 4 MiB is not read (`MAX_BFILE_BYTES`), a term of more than 10,000 digits blocks the card
+  (`MAX_VALUE_DIGITS`), an index has at most 12 digits (`MAX_INDEX_DIGITS`), a program file of more
+  than 256 KiB is not shown (`MAX_PROGRAM_BYTES`), and the card lists at most 500 new terms
+  (`MAX_NEW_TERMS_SHOWN`; `new_terms_total` says how many there are, and the download is always whole).
+- **Text that came from an entry, a model or a hand-edited row is made visible before it goes into a
+  sentence** (`submission.visible`): control and format characters (Unicode categories `Cc`, `Cf`,
+  `Zl`, `Zp`, which include the bidirectional overrides and the zero-width marks) are written out as
+  `\uXXXX`, and the text is cut at a length given per use, with `...` after it. A right-to-left
+  override in an entry's comment cannot reorder a warning.
+
+### What the card says about a result: flags and blocks
+
+**`flags`** is a list of `{"kind", "text"}` objects (a `below_bound` flag with a readable record also
+has `quote`). A flag is what should make a person hesitate. **A flag never disables anything**:
+deciding is the person's job. The kinds, in the order `submission._flags` adds them:
+
+| `kind` | When |
+|---|---|
+| `record_unreadable` | the attempt's `extra` is not a JSON object, or its `rewrites` is not a list of strings: the run's own warnings may be missing from the card |
+| `below_bound` | `extra.below_published_bound` is set. With a record of the expected shape (whole-number `indices`, a text `quote`) the text names the bound and the first 20 indices, and the entry's own words are in `quote`, cut at 400 characters, never inside the sentence. A record of any other shape is still flagged, with a text that points to the artifact's README |
+| `weak_verification` | `extra.weak_verification` is set |
+| `rewritten` | one flag for each of the first 10 entries of `extra.rewrites` |
+| `model_program` | the attempt's strategy starts with `python:model` |
+| `conjectural` | the program's own text calls it conjectural (`submission.disclaimer`). A GP program is read by the pipeline's own rule, `pari.conjectural`: the word in a comment or a string, never in live code. A Python program is searched whole for the same words. Checked in the program file and, separately, in the executed file |
+| `odd_characters` | the program file or the executed file holds a control character other than tab and the line endings, or a Unicode format character; up to five are named (`U+202E RIGHT-TO-LEFT OVERRIDE`) |
+| `not_ascii` | the program file or the executed file is not plain ASCII |
+| `entry_unknown` | the entry has no row in `sequences`, so its name, its offset and its keywords could not be checked |
+| `not_more` | the entry's keywords in the local mirror no longer include `more` |
+| `entry_has_bfile` | the attempt's `known_source` is `bfile`, or `sequences.bfile_status` is `present`: uploading replaces the entry's b-file, its existing link line is to be edited and not joined by a second, and the suggested DATA may hold terms that so far were only in that b-file |
+| `long_terms` | a term of the b-file has more than 1,000 digits (`MAX_TERM_DIGITS`), the length https://oeis.org/SubmitB.html asks b-files to avoid |
+
+**`blocked`** is a list of sentences. A block is what makes the card's own text unsafe to paste: the
+folder and the database rows disagree, the b-file is not a b-file, or the local mirror already holds
+terms where the new ones start. None is a judgment about the mathematics. **While there is one, the
+card holds no line and no download**: `data_line`, `e_line`, `h_line` and `bfile.downloads` are null,
+`new_terms` is empty, and the b-file endpoint answers 409. (The page's Copy buttons, downloads
+and links to oeis.org stay disabled then, whatever is ticked: `submit.gate` reads `card.blocked`.) The blocks:
+
+- **The review row.** `a_number` is not `A` followed by 6 or 7 ASCII digits (then no URL is built and
+  no file is looked for); `first_new_index`, `last_new_index` or `attempt_id` is not a whole number;
+  the status is not `new` or `reviewing`.
+- **The run.** Its `outcome` is not `extended` (a review whose attempt row is gone reads `None`);
+  `extra.review_refused` is set; its `a_number` is not the review's.
+- **The folder.** It was not found; its name is not `attempt-<attempt_id>`; the review's
+  `artifact_path` and the attempt's differ (compared with either slash, without a trailing slash and
+  without regard to case); it holds `.incomplete`, the mark of an interrupted write; or it could not
+  be looked at.
+- **The b-file**, read strictly because it is the project's own output (`submission.read_bfile`): not
+  in the folder; larger than the cap; unreadable; not plain ASCII (a byte-order mark included); a
+  carriage return that is not part of a line ending; CRLF and LF mixed; a line that is not `n value`
+  with one space; a number not in canonical form (`011`, `-0`, an index of more than 12 digits); a
+  term of more than 10,000 digits; an index given twice; an index skipped; lines out of index order;
+  no terms. After five problems the list ends with `... has more problems than are listed here`.
+- **The b-file against the rows**, checked when the file read clean: the review's last new index is
+  not the file's last; the new terms do not follow at least one known term from the file's first
+  index; the attempt's `new_terms` is not the number of indices the review covers; the attempt's
+  `known_terms` is not the number of lines before the first new one; the entry's `offset` is not the
+  file's first index.
+- **A stale result.** The local mirror already has a term at or past the first new index. The
+  mirror's last index is the larger of `offset + data_terms - 1` and `bfile_last_index`, each used only
+  when it is a whole number. This was a flag in the first build and a reviewer made it a block: the
+  DATA line would overwrite terms someone else has published since the run. It sees only what the last
+  sync saw. Since slice 2 the stored live check is a second guard, which sees oeis.org itself as of
+  its last answer ([below](#the-stored-live-check-on-the-card-slice-2)); on a database that is not
+  migrated, as the real one is on 2026-11-25, this block is still the only one.
+- **The stored live check** (slice 2): the result was seen `live`, `partly_live` or `disagrees`; or,
+  where the database can hold a check, the result has never been checked or its `still_new` answer is
+  more than a day old. The sentences and the exact rule are
+  [below](#the-stored-live-check-on-the-card-slice-2).
+- **The program.** The strategy's family (the part before the colon) is neither `pari` nor `python`,
+  so nothing says which file to read; or the file it names (`program.gp`, `program.py`) is not in the
+  folder, is larger than the cap or cannot be read. **The program shown is chosen by the run's
+  strategy, never by which file happens to be in the folder.**
+
+### The card's fields
+
+| Field | Contents |
+|---|---|
+| `id`, `a_number`, `status`, `note`, `name` | the review's, and the entry's name (null when the entry is not in the table). An `a_number` that is not one is given through `visible` |
+| `attempt_id`, `first_new_index`, `last_new_index` | the review's, or null where the stored value is not a whole number |
+| `flags`, `blocked` | above |
+| `live`, `live_available`, `live_fresh` | the stored live check (slice 2, [below](#the-stored-live-check-on-the-card-slice-2)) |
+| `stopped` | `mode` and `detail`: the attempt's `failure_mode` and `detail`, why the run ended where it did |
+| `program` | `file`, `language` (`gp` or `python`), `text` (verbatim, undecodable bytes replaced), `origin` (`attempts.program_origin`), `strategy`; null when a block names the program |
+| `oeis_name`, `name_is_placeholder`, `name_problem` | the user's name (below) |
+| `urls` | `entry` (`https://oeis.org/A...`), `edit` (`https://oeis.org/edit?seq=A...`), `bfile_help` (`https://oeis.org/SubmitB.html`); null without an A-number |
+| `offset`, `known_count` | the b-file's first index, and how many terms precede the first new one |
+| `new_terms`, `new_terms_total` | `[index, "value"]` pairs, the value as text, at most 500 of them; and how many new terms there are |
+| `data_line` | the suggested DATA field (next section) |
+| `e_line` | the extensions line, `a(25)-a(42) from _Name_, Sep 08 2026` (one term is `a(25) from ...`; the day always two digits and the month in English whatever the machine's locale). **It names only the terms DATA gains**; when DATA gains none there is no line (null) |
+| `h_line` | the link line for the b-file, `_Name_, <a href="/A385331/b385331.txt">Table of n, a(n) for n = 1..42</a>` |
+| `bfile` | `name` (`b<number>.txt`); the artifact copy as found: `artifact_eol` (`crlf`, `lf`, `mixed` or null), `artifact_ends_with_blank_line`, `artifact_bytes`; `first_index`, `last_index`, `terms` (how many); `same_terms_as_data` (true when DATA holds every term); `downloads`: for `crlf` and for `lf`, `bytes` and `sha256` of exactly what the download endpoint returns |
+
+The `e_line` carries the server's local date at the moment of the request (`datetime.now().date()`).
+
+### The DATA line
+
+`submission.data_line` joins the b-file's terms from its first index with `", "`. The OEIS style
+sheet's "about three screen lines, maybe 260 characters" is a guide (`DATA_GUIDE_CHARS`, 260) and its
+upper limit is 500 (`DATA_LIMIT_CHARS`; both as read for `data/review1/SUBMISSION.md` on 2026-09-28).
+`state` says which of four things `text` is:
+
+| `state` | `text` |
+|---|---|
+| `fits` | every term, known and new, within 260 characters |
+| `cut` | the longest run from the first term that stays within 260 characters, and it reaches at least one new term |
+| `over_guide` | no new term fits within 260 characters (the published terms alone come to it, or the first new term crosses it), so the run is taken up to 500 characters instead and labelled; the person decides how much of it DATA should gain |
+| `none` | not one new term fits within 500 characters either. `text` is null: DATA is not to be changed, and the new terms go in the b-file only |
+
+DATA is never suggested shorter than what is published: every state but `none` holds all the known
+terms. The object also has `chars`, `included` and `total` (terms), `new_included` and `new_total`,
+`published_chars` (the length of the known terms alone), `guide_chars` and `limit_chars`. The first
+build said "do not change DATA" whenever a new term crossed 260 characters, which is wrong for an
+entry with large terms; a reviewer's finding gave it the four states.
+
+### The b-file download
+
+`GET /api/reviews/{id}/bfile` returns `submission.download`: `n a(n)` lines in index order, each ended
+with the line ending asked for, then one blank line, which https://oeis.org/SubmitB.html requires
+because the last data line may otherwise be ignored. It is made from the terms the card's own checks
+passed, so its content does not depend on the artifact copy's line endings or on whether that copy
+ends with a blank line (an artifact written before 2026-09-28 does not). **Both line endings are
+offered because the question is open**: review #1's prepared copy is CRLF, every published b-file
+cached here is LF, and SubmitB.html states no rule
+([known limitations](known-limitations.md#the-to-submit-card)).
+
+The card and the download are two requests, and the folder can change between them. A request that
+passes `expect`, the hash the card gave, gets a 409 (`the b-file in the artifact folder is not the one
+this page described; reload the page`) when the bytes are no longer those. Without `expect` the
+download is whatever the folder now gives, if nothing blocks it.
+
+### The name on the lines
+
+The `%E` and `%H` lines carry the submitter's name between underscores. It is **the first line of
+`data/oeis_name.txt`**, read on every request, so setting it needs no restart
+([operations](operations.md#the-name-on-the-to-submit-card)). `submission.read_name` reads at most the
+first 4,096 bytes, as UTF-8 (a byte-order mark is dropped) or as UTF-16 when the file starts with that
+byte-order mark, strips the line and normalises it to NFC. A name is letters and digits with spaces
+and `. , ' ’ - ( )` between them, starting with a letter or digit, at most 80 characters: never an
+underscore, an angle bracket or a line break, because the line is markup to OEIS.
+
+- **No file**: `oeis_name` is null, `name_is_placeholder` is true, `name_problem` is null, and the
+  lines carry `Your Name`. That is the state on this machine on 2026-11-25 (`ls data/oeis_name.txt`:
+  no such file); the user has no OEIS account name yet.
+- **A file with a usable name**: the lines carry it and `name_is_placeholder` is false.
+- **A file with nothing usable**: the lines carry the placeholder and `name_problem` says why (`... is
+  empty`, `... is not text in UTF-8`, `... holds more than 80 characters on its first line`, `... holds
+  something other than a name: ...`), so that a card that went back to the placeholder does not look
+  as if the file had not been read.
+
+### On the real data
+
+Read-only, by the session that built the slice, on 2026-11-25 (the documentation pass did not repeat
+it: it re-read the files named here). Review #1's card has no block and no flag; its DATA line is the
+191-character line of `data/review1/SUBMISSION.md` (the same text is the constant `DATA` in
+`tests/test_submission.py`, asserted there at 191 characters), and its `crlf` download is byte for byte
+`data/review1/b385331-submit.txt`, 312 bytes (`ls -l`: 312, and 310 for the artifact copy, which lacks
+the blank line). Reviews #2 and #3 are blocked, `this review is `rejected`, not waiting to be
+submitted`, and both carry the `conjectural` flag, from `program.gp` and again from the executed file
+(the first line of each `program.gp` has "conjectured to be exact for all n" in its comment).
+
+### The stored live check on the card (slice 2)
+
+Built 2026-11-25, reviewed, uncommitted. The card says whether the result's new terms were on
+oeis.org the last time anyone asked, from the answer stored on the review's row. **Reading the card
+makes no request and writes nothing**: the answer is made by `oeisbot/livecheck.py` when the daemon
+runs its nightly pass, when the user runs `oeisbot review check ID`
+([pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck)), or, since slice 3, when someone
+presses the page's **Check now**, which is the server's `POST /api/reviews/{id}/check`
+([below](#the-three-writes-slice-3)). `oeisbot/submission.py` still
+imports nothing that can make a request. Everything in this subsection was read from
+`submission.live_summary`, `submission.assemble` and `app.py` on 2026-11-25.
+
+**On this machine's real database, today, all of it is dormant**: the `reviews` table is unmigrated,
+so every card has `live: null`, `live_available: false`, `live_fresh: false`, and no block from this
+subsection can appear. That changes on the day the user runs the migration
+([operations](operations.md#migrating-the-reviews-table-once)), and **from that moment the card of
+an open review is blocked until its first check has been stored** (the second rule below): press
+Check now on the card, run `oeisbot review check ID`, or wait for the night's pass.
+
+Three fields:
+
+| Field | Contents |
+|---|---|
+| `live` | null when the review has never been checked, when the stored state is not one of the four, or when the database has no place to keep an answer. Otherwise `{"state", "last_index", "checked_at", "stale"}`: the state (`still_new`, `partly_live`, `live`, `disagrees`); the stored last live index (null unless it is a whole number); the stored time as text; and `stale`, true when the answer is more than one day old (`LIVE_CHECK_STALE`) **or dated more than 5 minutes in the future** (`LIVE_CHECK_CLOCK_SLACK`: a clock was wrong, and the answer is not trusted), false otherwise, and null when the time cannot be read or the caller gave no clock. Exactly one day old is not yet stale. A stored time without a zone is read as UTC |
+| `live_available` | whether this database can hold a live check at all: true when the review row has a `live_state` column, false on a `reviews` table from before the migration |
+| `live_fresh` | true only when the state is `still_new` and `stale` is false. It is the one condition under which the page may say "not yet published", **decided on the server so that the rule is not a line of the page's own code** |
+
+The blocks it adds (`assemble`). Like every block, each empties the card of its lines and downloads,
+and the b-file endpoint answers 409 with the same sentence, because `download` goes through the same
+`assemble` with the same clock:
+
+| When | The sentence |
+|---|---|
+| the state is `disagrees` | `the last check against oeis.org found a live term that differs from this result, or a changed offset: check again (an entry can be corrected), and find out which is wrong before anything is submitted` |
+| the state is `live` | `the last check against oeis.org found every new term of this result already published: there is nothing left to submit, and the review can be closed` |
+| the state is `partly_live` | `the last check against oeis.org found some of this result's new terms already published (up to a(N)): the lines here were written for all of them and would claim terms that are not new` (without the parenthesis when no last index is stored) |
+| `live_available` is true, the review is `new` or `reviewing`, a clock was given, and the review has never been checked | `this result has not been checked against oeis.org yet: check now, so that what is submitted is known to be unpublished` |
+| the same, and the stored answer is `still_new` but not fresh (stale, or its time cannot be read) | `this result has not been checked against oeis.org within the last day: check now, so that what is submitted is known to be unpublished` |
+
+Three things follow from the code and are easy to miss:
+
+- **The first three rows do not look at the answer's age.** A `live`, `partly_live` or `disagrees`
+  answer blocks however old it is, until a newer check replaces it.
+- **The last two rows need a clock.** Both endpoints pass one (`datetime.now(timezone.utc)`), so
+  through the API the rule always applies. `submission.build` or `download` called without `now`
+  judges nothing about age: `stale` is null, `live_fresh` is false, and neither of the two blocks is
+  added.
+- **On an unmigrated database the last two rows cannot fire** (`live_available` is false), and the
+  card is not blocked for want of a check. The mirror's own stale-result block (above) is then the
+  only guard, as it was in slice 1. A reviewer asked for the rule to hold the card back wherever a
+  check can be stored; it deliberately does not hold it back where none can.
+
+With the nightly pass at the start of each window, a `still_new` answer stored at about 22:00 stays
+fresh until about 22:00 the next day. A night whose check of that review failed (oeis.org could not be
+read) leaves the older answer, which then goes stale, and the card is blocked until a check succeeds.
+
+What the answer cannot see, and what `live` does not mean, are in
+[known limitations](known-limitations.md#the-stored-live-check).
+
+### Tests
+
+`tests/test_submission.py` (81 functions, 208 collected) for the module and the two sections of
+`tests/test_dashboard.py` headed "the "To submit" card" and "slice 2: the stored live check" for the endpoints (slice 1: 10 functions, 28 collected; slice 2: 2
+functions, 2 collected); what each covers is in
+[development](development.md#tests). Until slice 2 `test_submission.py` had 72 functions and 190
+collected: the 9 functions and 18 cases more are its last section, "the stored live check on the
+card". Counts from `python -m pytest --collect-only -q -p no:cacheprovider` and from `def test_` at
+the start of a line, 2026-11-25. **A new block or flag needs a test in `tests/test_submission.py`.**
+Two tests there pin that the module cannot make a request: one lists its imports exactly (the standard
+library's `hashlib`, `json`, `re`, `unicodedata`, `dataclasses`, `datetime`, `pathlib`, `typing`, and
+from this package `config` and `strategies.pari` only), and one imports it in a fresh interpreter and
+finds no `socket`, `ssl`, `http`, `urllib.request`, `oeisbot.ingest.bfile`, `oeisbot.ingest.oeisdata`
+or `oeisbot.attempt` loaded.
+
+The three writes are tested in the two slice 3 sections of `tests/test_dashboard.py` (37 functions,
+111 collected; the file is 73 and 202) and the last two sections of `tests/test_reviews_partB.py`;
+the page's decisions in `dashboard/test/submit.test.ts` (29 `test(` calls). Counts taken the same
+way on 2026-11-25 after slices 3 and 4.
+
+## The three writes (slice 3)
+
+Built 2026-11-25, reviewed by two adversarial reviewers, mutation-checked on a copy, uncommitted.
+Everything here was read from `oeisbot/dashboard/app.py` (from the comment "the three writes" to
+`review_publish`) and `oeisbot/db.py` that day. The guard every one of them passes first is under
+[safety properties](#safety-properties); the record of the slice is `data/item58/partB-slice3.md`.
+
+**What the three share.** Each opens one writable connection for the request and closes it
+(`app._writing`). The database must already exist as a file of more than 0 bytes, or the answer is a
+503 `no database at ...`: a writable `db.connect` creates a missing database and fills an empty file
+with a schema, and a dashboard that did so would then report an empty project. Connecting is inside
+the same `try`, because a writable `db.connect` itself writes (it runs the schema script), so a
+database that another writer holds is a 503 `the database is busy (...); try again` on every write,
+and a file that is not a database a 503 `the database could not be used (...)`, with the file left
+as it was. `db.NotMigrated` raised anywhere inside is a 409 with its own sentence, which names the
+migration script. Every answer, refusals included, carries `Cache-Control: no-store`.
+
+**`POST /api/reviews/{id}/status`** marks a review `reviewing`, `submitted` or `rejected`.
+
+- The note is cleaned first (`_note`: stripped; plain text or a 422). **A rejection needs a note**: a
+  422 `a rejection needs a note saying why`, decided before the database is opened. A rejection
+  refuses every later review for the sequence, and the note is what tells the next reader why.
+- The move is `db.set_review_status(conn, id, status, note, only_from=PAGE_MOVES[status],
+  append_note=True)`, one `BEGIN IMMEDIATE` transaction that reads the row, checks the status it is
+  at, and writes.
+- **The note appends.** A note given with a mark is added on a new line under the note the review
+  has; no note leaves the old one. (The page's first note says how the independent check was done,
+  and the next mark must not erase it. `oeisbot review set ... --note` still replaces, as it always
+  has.)
+- Refusals: no such review, 404; a review not at a status the move may start from, 409 with
+  ``review #N is `<status>`; it is moved to `<move>` only from `new` or `reviewing`; at a console,
+  `oeisbot review set N STATUS [--note ...]` moves a review anywhere``; a second `submitted` review
+  of one sequence, 409 `A... already has a submitted review (#M); not marking twice`. `reviewing`
+  for a review that is already `reviewing` is such a 409.
+- **It takes no writers' lock**: it makes no request and runs no program, as `oeisbot review set`
+  does not, so it works while the daemon runs (tested with the lock held).
+- **It needs no migration**: the three statuses are ones the old table allows, and the test that
+  rebuilds the old table marks a review `reviewing` and then `submitted` on it.
+- **It has no condition about the card.** The server does not ask whether anything blocks the card
+  or what the live check says before marking a review `submitted`: the mark records what a person
+  did on oeis.org. The page's rule (the two boxes) is the page's.
+
+**`POST /api/reviews/{id}/check`** is the page's "Check now": the live check
+([pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck)), stored on the review.
+
+- What needs no request is settled before the lock is touched, in this order: an unmigrated database
+  (409, the migration sentence; **not** "the daemon is running", because on such a database the
+  daemon checks nothing), no such review (404), and a review that is `rejected` or `published` (409
+  ``review #N is `<status>`; only a new, reviewing or submitted review is checked``: nobody is
+  waiting for its answer, and oeis.org is not asked on its account).
+- Then `lock.writer("review check")`, **without waiting**. While the daemon or another locked
+  command holds the lock the answer is a 409 whose `detail` is the sentence a console would print
+  and which also carries `"reason": "lock_held"` and `"holder"`, the holding command's name
+  (`daemon`, `sync`, ...) or null, so that the page can say what it means for the person without
+  matching a sentence. No request is made. A lock file that cannot be opened is a 503 that names it.
+- Under the lock, `livecheck.check_review` makes the two GETs through the rate-limited
+  `bfile.http_get` and stores the answer through `db.set_review_live`: the three live columns and
+  nothing else (`updated_at` does not move, and no status moves). An answer that could not be read
+  is a 502 with `livecheck.Unreadable`'s sentence, **and stores nothing**, so the answer the review
+  had stays.
+- The body must be `{}`; anything else is a 422.
+
+**`POST /api/reviews/{id}/publish`** is the page's "Close as published": `db.publish_review(conn,
+id, behind=livecheck.mirror_behind, note=...)`, the same checked close as `oeisbot review set ID
+published` without `--force`. It is refused with a 409 and `publish_review`'s own sentence unless
+the review is `new`, `reviewing` or `submitted`; its stored check says `live`; **that answer is at
+most a day old** (`db.LIVE_ANSWER_KEEPS`, added in this slice: a check that fails stores nothing and
+so leaves an old answer standing; an answer with no readable time, or dated more than 5 minutes
+ahead, is refused too); and an attempt started now would read the new terms as known
+(`livecheck.mirror_behind`, usually "after the next sync"). On success the note becomes the old note,
+then `published (was <status>)`, then the note given, each on its own line, in the one transaction.
+It takes no writers' lock. Nothing closes a review but this request and the console command: not the
+daemon, not the check.
+
+**What ran against what.** Every test uses a fake `http_get`. By the building session's account the
+first real requests the endpoint made were in the browser pass below, against a scratch copy; the
+real database has had none of the three.
+
+## The "To submit" tab (slice 4)
+
+Built 2026-11-25, reviewed by one adversarial reviewer, uncommitted. Two files: `dashboard/src/submit.ts`,
+the page's decisions, with no imports so that node can test them, and `dashboard/src/submitview.tsx`,
+which draws. Everything here was read from those two files that day; the record of the slice is
+`data/item58/partB-slice4.md`, and the steps for a person are in
+[operations](operations.md#submitting-a-result-through-the-to-submit-page).
+
+**What binds the page** (the header comment of `submitview.tsx`, checked against the code below it):
+
+- The page submits nothing and sends nothing to oeis.org. "Open" is two ordinary links.
+- Every string that can be copied, and every link, is the server's. The page builds no line and no
+  URL from the program's text, a flag, a note or a name; those are shown as text nodes.
+- The two boxes are never ticked by the page and are stored nowhere.
+- The three writes go to the three POST routes and nowhere else. A review is closed only by a
+  person's press, and rejected only by two.
+- What is enabled is decided in `submit.ts` from `card.blocked`, never from what the page chooses to
+  show (`shownBlocks` is for display only).
+
+**The groups** (`groupReviews`, from `/api/reviews`):
+
+| Group | Which reviews | Where |
+|---|---|---|
+| to submit | `new` or `reviewing`, and the stored check has not seen their terms (`live_state` is not `live` or `partly_live`). A review whose state is `disagrees` comes first, then by id | the cards under "To submit" |
+| no longer new | `new` or `reviewing` whose stored state is `live` or `partly_live` | not among the cards: counted in one line under them, `N result(s) ... no longer new: oeis.org was seen to hold some or all of its/their terms`, which opens to show their cards |
+| submitted | `submitted`, a `disagrees` one first | a second box, "Submitted, not yet closed", drawn only when there is one |
+
+`rejected` and `published` reviews are the Review inbox's, and a status the page does not know is in
+no group. When nothing is waiting the page says `Nothing is waiting to be submitted.`, or `Nothing
+else is waiting to be submitted; see below.` when the no-longer-new line has something. When
+`/api/reviews` says `migrated: false` a notice says that no check can be stored and no review closed
+as published from here, and names the script.
+
+**A card**, in the order it is drawn (`SubmitCard`; each card asks
+`/api/reviews/{id}/submission` and asks again every 15 s and after each of its own writes):
+
+1. The status, the A-number, the name and `review #N`. The A-number is a link only when the
+   server's `urls.entry` passes `oeisHref`; otherwise it is plain text.
+2. `N new terms, a(F)..a(L), from <program origin or strategy>, attempt #K`, and why the run
+   stopped. The count comes from the review's two indices (`newTermCount`), because a blocked card's
+   list of terms is empty.
+3. The review's note, with its line breaks kept.
+4. If the card's last refresh failed: a `Blocked:` line saying it is the last answer that arrived
+   and nothing is offered from it.
+5. **The blocks**, each beginning `Blocked:` (`shownBlocks`: all of `card.blocked` for an open
+   review; for a `submitted` one, all but its own status sentence and the "every new term already
+   published" sentence, which there is the news it was waiting for).
+6. **The flags**, each with the entry's quoted words when there are any. A flag disables nothing.
+7. **The line about oeis.org** (`liveLine`), with **Check now** and, when offered, **Close as
+   published**. It says one of: this server is older than the page; this database cannot store a
+   check yet, open the entry yourself; not checked yet; a live term differs or the offset changed
+   (prefixed `Disagrees:`, and the card gets a rule in the critical colour down its side); all of the terms are on
+   oeis.org already; some are, up to a(N); `Not on oeis.org as of the last check (checked ...). A
+   draft waiting in someone else's queue would not show.`; or that it was not there when last
+   checked but that was too long ago, check again. **"Not on oeis.org" is said only for a fresh
+   `still_new`** (`live_fresh`, decided on the server), and always with the time of the check.
+8. A refused write, in red, and a short status text (`Checked against oeis.org.`).
+9. **The program**, as text, open on an open review, under `<file> (<strategy>, <origin>): read it
+   until you can say why it computes this sequence`. **There is no Copy button for the program.**
+10. The new terms, closed, when the card has them.
+11. For an open review: the two boxes and the method; the list of reasons why something is still
+    locked; DATA, Extensions and the link line, each with a Copy button and each shown whether or
+    not it may be copied; the two downloads; the two links to oeis.org.
+12. The row of marks: a Note field, **Mark submitted**, and apart from it **Reject…**. For a
+    `submitted` review the row holds only the note for closing, and only when a close is offered.
+
+**The two boxes.** "I have read and understand the program" and "An independent check of the new
+terms was done, by this method:" with a text field (at most 300 characters). They start unticked on
+every page load, live in the card's own React state, and are stored nowhere: not in the database,
+not in the browser's storage. Nothing in the code ticks one. They count as ticked only when both are
+ticked **and the method holds at least one letter or digit** (`ticked`, `hasWords`: spaces or a
+character that does not show are not a method). **They are cleared when the card's `fingerprint`
+changes**: the review's id and A-number, the program's text, the DATA, extensions and link lines,
+and the two downloads' hashes. So ticks made for one program and one set of lines do not outlive
+them (the folder edited, the name file changed, the server restarted on another database); the page
+then says `What this card offers changed, so the two boxes were cleared: read it again.`
+
+**What `gate` enables, and when.** `gate(card, ticks, stale)` gives two answers and a list of
+reasons:
+
+- `lines` (DATA's Copy button, the two downloads, the two links to oeis.org): the card refreshed,
+  `card.blocked` is empty, and both boxes are ticked with a method. All three, always.
+- `signed` (the Copy buttons of the extensions line and the link line): `lines`, and the name is
+  not the placeholder. A line that says `Your Name` is never offered for copying.
+- `reasons`, in the order a person deals with them: the card could not be refreshed; `One thing
+  blocks this result (listed above)` or `N things block ...`; tick that you have read the program;
+  tick that an independent check was done, or say how it was done; and, once everything else holds,
+  the name file's problem or `No OEIS name is set (data/oeis_name.txt), so the two signed lines are
+  not offered`. The first reason is shown beside each locked Copy button.
+
+**The Copy buttons** copy the card's `data_line.text`, `e_line` and `h_line` exactly as the server
+sent them (`navigator.clipboard.writeText`), and say `Copied` for 2.5 seconds, or that the text must
+be selected by hand when the browser offers no clipboard. A locked line is still shown, with a
+dashed border and not selectable. When there is no extensions line because DATA gains no new term,
+the page says so (`noLineReason`). Under DATA is the sentence for its state (`dataCaption`: all
+terms; cut at the guide; over the guide; not to be changed). Under the link line is `bfileCaption`:
+for an entry that already has a b-file, upload in its place and edit the existing link line, **and
+never that uploading is optional**; otherwise that nobody sees an uploaded b-file without a link
+line, and, when the b-file holds the same terms as DATA, that uploading is optional and the link
+line is then not to be pasted.
+
+**The two downloads** are links to the server's own route, `/api/reviews/{id}/bfile?eol=crlf|lf&expect=<sha256>`
+(`bfileHref`: built only for a whole positive id and a 64-digit lower-case hash the card gave, else
+there is no link), with the size in bytes on the chip. `expect` makes the server refuse with a 409
+if the folder no longer gives those bytes. Locked, each is a dashed chip that is not a link.
+
+**The two links to oeis.org**, "Open the entry's edit page" and "Open the b-file page", are the
+card's `urls.edit` and `urls.bfile_help`, each used only if it passes `oeisHref` (it must be
+`https://oeis.org/` followed by letters, digits and `? = / .` only), opened in a new tab with
+`rel="noopener noreferrer"`. They are two links, not one button that opens two windows. Under them:
+`These open oeis.org in new tabs. This page sends nothing there: paste the lines and press OEIS's
+own Submit.`
+
+**Check now** posts `{}` to `.../check`. It is disabled when the database cannot store a check
+(`live_available` false, with `Check now needs the migration (docs/operations.md).` beside it), while
+any write of this card is in flight, and on a card that could not be refreshed. It is offered on
+submitted cards too. A held lock is worded for the person (`submit.failure`, from `reason` and
+`holder`): the daemon will check tonight, or another named command is running.
+
+**Mark submitted** posts `{"status": "submitted", "note": ...}`. `canMark`: the review is `new` or
+`reviewing`, both boxes are ticked with a method, and the card refreshed. **It is not held back by
+`blocked`** (the plan's rule, kept after review): it records what the person did on oeis.org, and a
+card blocked because its check went stale since must not stop that being written down. The note is
+`independent check: <method>` and then, on a second line, the Note field's text (`submittedNote`);
+the two fields' limits, 300 and 1,500 characters, keep it under the server's 2,000.
+
+**Reject** posts `{"status": "rejected", "note": ...}`. It needs text in the Note field and is
+pressed twice: `Reject…` shows `Really reject: this is not a result` (its border in the page's critical colour) and `Keep
+it`; a tick, a change of the note, Mark submitted or a changed card takes the first press back. It
+stands at the far end of the row from Mark submitted. While the Note field is empty the page says
+`Rejecting needs a note that says why; it can only be undone at a console.`
+
+**Close as published** is drawn when `closable` (the stored state is `live` and the review is
+`new`, `reviewing` or `submitted`) and the card refreshed. It posts the Note field, if any, to
+`.../publish`; the server decides again (the answer's age, the mirror).
+
+**The tick that posts `reviewing`.** When both boxes become ticked for the first time on a review
+that is `new`, the page posts `{"status": "reviewing"}` once, quietly: it is skipped while another
+write of the card is in flight or the card is stale, and a refusal of it is not shown (the review
+moved on meanwhile; the refresh shows where it stands). It is never posted for a review that is not
+`new`.
+
+**Writes in flight** are a list, not one flag, so a tick's own POST ending during a slow check does
+not re-enable the buttons: every button of the card is disabled while the list is not empty.
+
+**A card that cannot be refreshed enables nothing.** When the newest request for the card failed,
+the page keeps showing the last answer, says so in a `Blocked:` line, and `gate`, `canMark`, Check
+now, Reject and Close are all off until an answer arrives.
+
+**The error boundary.** Each card is drawn inside `CardBoundary`: a card whose data has a shape the
+page does not expect is replaced by `Review #N could not be drawn from what the server sent. Nothing
+is offered for it here.`, and the rest of the dashboard stays.
+
+**Styling that carries meaning** (`styles.css`, its last block): a block and a disagreement are
+marked by a word (`Blocked:`, `Disagrees:`) and a rule, never by colour alone; a locked chip is
+marked by a dashed border and is not dimmed (an older rule dimmed `aria-disabled` chips to about
+2.4:1 by slice 4's reviewer's measurement).
+
+### Seen in a browser, and not seen
+
+**All of this was done by the session that built the page, in Chrome, on 2026-11-25, and cannot be
+repeated by a documentation pass: it is recorded here from that session's account.** Two passes, one
+before the page's review and one after its fixes.
+
+**Against a scratch copy, never the real data.** The writes were made on a migrated **copy** of the
+database and of `artifacts/`, served by a second dashboard on port 8766 with `OEISBOT_HOME` pointing
+at the copy. The real database was never written: 7,008,256 bytes dated Nov 25 11:15 before and
+after, and review #1 still `new` (the size and date were read again for this page with `ls -l`; they
+are as stated). On the copy:
+
+- **Check now made the two real GET requests to oeis.org for A385331 and stored `still_new`.** So at
+  13:54 local time on 2026-11-25 oeis.org did not have a(25)..a(42). **That answer is in the scratch
+  copy only, not in the real database**, which cannot store one. By the project's records it is the
+  first request the live check made to the real oeis.org (slice 2's record says none had been made).
+- The card unblocked. Ticking both boxes with a method moved the review to `reviewing`.
+- DATA unlocked while the two signed lines stayed locked (there is no `data/oeis_name.txt`). The
+  downloads and the two links enabled.
+- **Mark submitted** moved the card to "Submitted, not yet closed", with the method in the note.
+- With the copy's review set to `live` by SQL, **Close as published** closed it, and the Review
+  inbox showed Published 1.
+- In the second pass the two-step Reject showed `Really reject: this is not a result` and `Keep it`.
+  The second press was not made.
+
+Defects the first pass found, all fixed before the second: `? new terms` on a blocked card (now
+counted from the indices); a two-line note drawn on one line (now `white-space: pre-line`); a
+submitted card showing its own status as a red `Blocked:` line (`shownBlocks`); and the Note field
+saying "required to reject" on a card that has no Reject.
+
+**The real dashboard, port 8765**, was then restarted on the final code and looked at **without
+clicking a write**: the To submit tab shows the migration notice, review #1, and Check now disabled.
+An ordinary reload still showed the old page until a hard reload, which is why the page file is now
+served `no-cache`.
+
+**Not seen in a browser by anyone:**
+
+- the light theme, a narrow window, a keyboard-only pass, a screen reader;
+- a card whose answer is `disagrees`, the "no longer new" group, a card with flags (review #1 has
+  none);
+- what the Copy button puts on the clipboard;
+- the bytes of a downloaded file as the browser saved it (the server's bytes are tested; the
+  browser's save was not looked at);
+- the second press of Reject;
+- the two signed lines unlocked (no name is set);
+- and, as far as the account handed to this page goes, no refused write as the page words it (the
+  held-lock sentence, a 409, a 503): none was reported as seen, so treat them as unseen;
+- anything at all against the real, unmigrated database beyond that one look.
+
 ## Frontend layout
 
 | File | Role |
 |---|---|
 | `src/main.tsx` | app shell, tabs, header summary, and `DaemonStrip`, the daemon's line under the header |
-| `src/daemonline.ts` | what the daemon's line says: `daemonLine` (text, tone and notes from an `/api/daemon` answer and the present time), `ago`, `clock`, `NO_STEP_MS`, `NO_BEAT_MS`. **No imports**, like the four modules below, so that node can test it; `test/daemonline.test.ts` |
-| `src/views.tsx` | five of the six views (the Pick map has its own file) |
+| `src/daemonline.ts` | what the daemon's line says: `daemonLine` (text, tone and notes from an `/api/daemon` answer and the present time), `ago`, `clock`, `NO_STEP_MS`, `NO_BEAT_MS`. **No imports**, like `submit.ts` and the four modules below it, so that node can test it; `test/daemonline.test.ts` |
+| `src/views.tsx` | five of the seven views (the Pick map and To submit have their own files) |
+| `src/submit.ts` | the To submit page's decisions (history item 58, Part B, slice 4): `groupReviews`, `newTermCount`, `shownBlocks`, `ticked`, `hasWords`, `fingerprint`, `gate`, `dataCaption`, `closable`, `canMark`, `noLineReason`, `bfileCaption`, `liveLine`, `submittedNote`, `failure`, `bfileHref`, `oeisHref`, and the card's types. **No imports**; it builds no line, URL or file, only the b-file link to the server's own route. `test/submit.test.ts` |
+| `src/submitview.tsx` | the To submit view: `SubmitView` (the groups, the migration notice), `SubmitCard`, `Copy`, `CardBoundary`, and `send`, the one function that POSTs. Node cannot run `.tsx`, so this file has no automated test; it was looked at in a browser ([above](#seen-in-a-browser-and-not-seen)) |
 | `src/pickmap.tsx` | the Pick map view: controls, band tabs, the SVG treemap with its roving-tabindex keyboard handling and tooltip ownership, the "Too small to draw to scale here" chips, the failure message with its retry button, legend, table view, "Left the pool" card. Node cannot run `.tsx`, so this file has no automated test |
 | `src/treemap.ts` | pure layout, colour binning and request building for the Pick map: squarified treemap, nested layout at one common scale with lumping (`layoutGroups`, `commonScale`, `fairRects`), the seven change classes and `fmtChange`, `parseAlpha` (the Queue uses it too), `pickmapPath`, and the logic the keyboard and the footer chip rest on (`undrawn`, `focusOrder`, `neighbour`, `failureReason`). No React and no imports, so `npm test` (`test/treemap.test.ts`, run by node itself) covers it |
 | `src/tabs.ts` | pure decisions shared by the views: `tabAfter` (the arrow keys along a row of tabs), `tapActs` (the two-tap rule on a touch screen), `notAWin` (the label of an `extended` run that is not a win), `trustOf` and `passesTrust` (the three levels of trust). No imports; `test/tabs.test.ts` |

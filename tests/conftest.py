@@ -41,6 +41,10 @@ def _dashboard_answers_the_test_client(monkeypatch):
     # nothing else would notice the real one being loosened; it also catches a test that leaked its own.
     assert dashboard.ALLOWED_HOSTS == {"127.0.0.1", "localhost", "::1"}
     monkeypatch.setattr(dashboard, "ALLOWED_HOSTS", set(dashboard.ALLOWED_HOSTS) | {"testserver"})
+    # the same for where a write may come from (item 58, Part B): the TestClient's requests arrive from
+    # `testclient`, which a real server refuses. The real set is asserted for the same reason.
+    assert dashboard.WRITE_CLIENTS == {"127.0.0.1", "::1"}
+    monkeypatch.setattr(dashboard, "WRITE_CLIENTS", set(dashboard.WRITE_CLIENTS) | {"testclient"})
 
 
 @pytest.fixture(autouse=True)

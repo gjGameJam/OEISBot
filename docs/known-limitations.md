@@ -784,10 +784,12 @@ candidates whose bound is beyond a real run's reach, so these are measured limit
   that is pruned: [below](#the-pick-map).)
 - **No schema migrations.** Schema changes need manual `ALTER TABLE` or a fresh database. A table that is
   only *added*, as the two pick-snapshot tables were (history item 54), needs neither: the writable
-  `connect()` creates it with `CREATE TABLE IF NOT EXISTS`, and the read-only dashboard copes with its absence.
+  `connect()` creates it with `CREATE TABLE IF NOT EXISTS`, and the dashboard's read-only connections cope with its absence.
 - **Runtime downloads are not hash-pinned.** `setup` prints the sha256 of the Python zip and `gp.exe`
   but does not check them against known values.
-- **The dashboard has no authentication.** It binds to localhost by default.
+- **The dashboard has no authentication.** It binds to localhost by default. Since 2026-11-25 it also
+  accepts three writes to a review's row, guarded by where a request comes from and not by a secret:
+  [the dashboard's three writes](#the-dashboards-three-writes-and-the-to-submit-page).
 - **The `network` pytest marker is declared but unused.** Tests that would touch the network stub it out.
 
 ### Runtime provenance
@@ -981,7 +983,11 @@ these is a way it can be read too strongly.
   - *The refusal of other pages' requests trusts the browser.* It reads `Sec-Fetch-Site`, which every
     current browser sends; a client that sends none is taken for a tool, so the check is against a web page
     in a browser, not against a program on this machine, which could read the database file anyway. A link
-    from another page straight to `/api/docs` is refused too (type the address instead).
+    from another page straight to an `/api/...` address is refused too (type the address instead).
+    **That is the rule for reads. A write is held to a stricter one since 2026-11-25** (the header must
+    be present and `same-origin`), and what that still leaves open is under
+    [the dashboard's three writes](#the-dashboards-three-writes-and-the-to-submit-page). `/api/docs`,
+    the interactive API page this line used to name, no longer exists (`docs_url=None`).
   - *A HEAD or OPTIONS request is a 405 on every route*, `/` included, and when a query parameter is given twice
     the last one wins without a word. Neither was changed.
 - **Freshness is ordered by a build counter, so a map can be one commit behind a running session.** A request
@@ -1005,10 +1011,16 @@ these is a way it can be read too strongly.
 ### The daemon and the writers' lock
 
 History item 58 (2026-11-22 and 23). The reference is [daemon](daemon.md). **First, what has not been
-done at all**: the daemon has never been run against the real project and is not armed (a start does
-nothing until the user runs `oeisbot daemon --arm`), the scheduled task has never been imported, the sandbox has never been run under Task Scheduler, and the dashboard's line has never
-been seen in a browser. Everything below is known from the code, its tests and reviewers' experiments
-in isolated homes.
+done at all (2026-11-25)**: the daemon has not yet run a session against the real project, the task has
+not yet fired, the sandbox has never been run under Task Scheduler (`tests/test_sandbox.py` under the
+task, the plan's A5, included), no `interrupted` row has been written by a real run, and the dashboard's
+line has been seen in a browser in its "not armed" wording only. What was done on 2026-11-25, by the
+user: the daemon armed, the scheduled task imported (`schtasks` accepted the definition), one sync by
+hand, and one watched foreground run that was ended during its sync before any session
+([status](status.md#what-the-user-did-on-2026-11-25)); the first night is that evening. Until that day
+the daemon had never been started on the real project, was not armed, and the task had never been
+imported. Everything below is known from the code, its tests and reviewers' experiments
+in isolated homes, except where it says it was observed on 2026-11-25.
 
 **Stopping and being killed**
 
@@ -1026,7 +1038,12 @@ in isolated homes.
 - **A sync in hand does not see a stop.** Each of its git commands (the fetch, the reset, a repair) runs
   up to `SYNC_TIMEOUT_S` (600 s), and the
   reading of the mirror that follows is not interruptible either. If the main thread has not come back
-  1,200 s after a stop the process ends itself, which is a kill like any other.
+  1,200 s after a stop the process ends itself, which is a kill like any other. **Observed on
+  2026-11-25**: in the user's watched run a `--stop` made 48 s into the fetch had not been obeyed 29 s
+  later (`stopping_for_s` in the heartbeat), and the run was ended by a second Ctrl-C. And **the daemon
+  syncs at the start of every window without looking at how fresh the mirror is** (`Daemon.run`): that
+  fetch came 15 minutes after an `oeisbot sync` had pulled. Open, not changed; `--no-sync` skips it
+  ([daemon](daemon.md#the-sync)).
 - **A win cut short by the window opens its review with fewer terms than a full extension might have
   found**, and the sequence is then out of the draw until the user decides. The heartbeat carries a
   warning naming it. This is the price of letting the window interrupt an extension rather than
@@ -1057,7 +1074,8 @@ in isolated homes.
   failure penalty and, under the daemon, the cooldown.
 - **The budget-aware cooldown works only for rows written since item 58.** A row with no
   `extra.verify_wall_s` is taken as having had any budget, so an older 60 s timeout would hold its
-  sequence at `verify600` too. All 280 rows in the live database on 2026-11-23 are such rows; none is
+  sequence at `verify600` too. All 280 rows in the live database on 2026-11-23 are such rows (still the
+  only 280 on 2026-11-25, before the first night); none is
   within the 14 days (the newest is from 2026-09-30), so it has no effect today. (A reviewer's replay as
   of 2026-10-01 had 124 recently attempted candidates held at `verify600` by this.)
 - **A skip that recurs after every sync is retried every night.** A skip cools its sequence only until
@@ -1077,13 +1095,20 @@ in isolated homes.
   clock on that night. The default `22:00-08:00` does not. Stated in `Window.ends_at`; not tested.
 - **The first night's Pick-map snapshot is at other budgets than snapshot #1** (60 s / 1,800 s against
   60 s / 10,800 s, read from `pick_snapshots.budgets`), so the map shows its budget-change notice once.
+  (Snapshot #2, stored by the user's sync of 2026-11-25, is at the same defaults as #1, so this is
+  unchanged for the first night.)
   And because the daemon's cooldown is not part of any snapshot, the map's chances are those of the
   whole pool, not exactly the ones the daemon draws with.
 - **A first clone would run under the sync's 600 s per git command**, which is not sized for 2.3 GB.
   The mirror exists here; on a new machine run `oeisbot sync` by hand first.
 - **The heartbeat's `session` field is always null**: it is written but never set to a session id. Its
-  `synced_at` appears only once a pick has started, and holds the mirror's last pull, not
-  `meta.synced_at`, wherever the two differ.
+  `synced_at` holds the mirror's last pull, not `meta.synced_at`, wherever the two differ. **(Fixed
+  2026-11-25, uncommitted.)** In the committed code, `11f027e`, the field appears only once a pick has
+  started, so `--status` on a running daemon said `mirror last synced unknown` during the sync and
+  until the night's first pick (`daemon.describe`; seen by the user on 2026-11-25, when
+  `meta.pulled_at` was 15 minutes old). In the working tree `Daemon.run` gives the first beat of a
+  night the field, with a test in `tests/test_daemon.py`
+  ([daemon](daemon.md#the-heartbeat-file-and---status)).
 - **The daemon's log files are never pruned.**
 - **A daemon waiting for the writers' lock cannot be seen or stopped as a daemon.** While another
   command holds the lock at the window's opening, the daemon retries every 60 s and writes no
@@ -1092,7 +1117,12 @@ in isolated homes.
 - **Until a sync pulls, the stale-mirror rule goes by `meta.synced_at`**, which `sync --no-pull` also
   moves: the `pulled_at` key that tells the two apart is written from the first pull after item 58.
   A `--no-pull` sync before then would make a two-month-old mirror look fresh to the daemon.
-- **The task definition is untested against Task Scheduler.** `--task-xml FILE` writes it as UTF-16
+  (On this machine the key exists since the user's sync of 2026-11-25, so this no longer applies here.)
+- **The task definition has been imported once and has not yet fired** (2026-11-25: `schtasks /create
+  /xml` answered with its success message on this machine, and the query shows the task `Ready`, daily at 22:00, run as
+  the user, `Interactive only`; so of the three things listed at the end of this bullet the first two
+  are now seen, and the third, that it runs in a locked session and wakes the machine, is not). As
+  written on 2026-11-23: the task definition is untested against Task Scheduler. `--task-xml FILE` writes it as UTF-16
   with a byte-order mark, as it declares; `schtasks` has never been run on it. Printed and redirected
   instead, the bytes are the shell's code page under a UTF-16 declaration, except from Windows
   PowerShell 5.1. By the final audit (`data/item58/final_audit.md`) the definition was checked only by
@@ -1103,7 +1133,8 @@ in isolated homes.
   in the user's own session, where the sandbox's grants are known to work.
 - **The Pick map's budgets will flip nightly.** The dashboard builds its live pool under the newest
   snapshot's budgets. After a daemon night that is the base tier (60 s / 1,800 s; 3,336 candidates on
-  2026-11-23), while `oeisbot queue` uses the defaults (3,359); a hand-run `oeisbot run` or
+  2026-11-23), while `oeisbot queue` uses the defaults (3,359 then; 3,367 since the sync of 2026-11-25,
+  after which the base-tier figure was not re-measured); a hand-run `oeisbot run` or
   `oeisbot snapshot` at the defaults flips it back, with a budget-change notice each time. The
   mechanism is old (any `run --extend-s 1800` did it); the daemon makes it nightly.
 - **A recovered session's note is long**: with ` (closed by recovery: its process ended mid-session)`
@@ -1212,6 +1243,373 @@ nobody's ([development](development.md#invariants), invariant 13).
 agent runs here is under the guard and a real run needs a visible `OEISBOT_UNDER_TEST=0`
 (`data/item58/safeguards.md`). Until the user decides, an agent's experiment is guarded only if the
 agent sets the variable itself.
+
+- **Two tests read the real project until 2026-11-25, and the wall did not stop them, because reading
+  is never refused.** `tests/test_daemon.py::test_an_unarmed_start_does_nothing_at_all` called
+  `monkeypatch.undo()` half way through, which takes back every patch made through that fixture: the
+  `home` fixture's paths and the wall in `tests/conftest.py` as well as the test's own four. Its last
+  lines then ran `--status` and `--stop` against the real `data/daemon/`, and passed only while the
+  real project was not armed. `tests/test_isolation.py::test_the_daemons_own_files_are_not_the_real_ones`
+  asserted that the real `data/daemon/stop` does not exist, which stopped being true with the user's
+  own `--stop` that day. Both were found the day the user armed the daemon, and both are changed (the
+  four patches are in a `pytest.MonkeyPatch.context()` of their own; the other test compares the real
+  file's modification time before and after instead of asserting its absence). **Nothing enforces the
+  two rules that came of it**, which are in `CLAUDE.md`: never call `monkeypatch.undo()` in a test,
+  and never assert on the real project's state. A search of `tests/` for a call of `monkeypatch.undo`
+  on 2026-11-25 finds none (the two remaining matches are comments that say why not).
+
+### The "To submit" card
+
+History item 58, Part B, slice 1 (2026-11-25): `oeisbot/submission.py` and the two endpoints
+`/api/reviews/{id}/submission` and `/api/reviews/{id}/bfile`
+([dashboard](dashboard.md#the-to-submit-card-item-58-part-b-slice-1)). Each line was checked against
+the code that day unless it says otherwise. The first six were left by the slice's reviews on purpose.
+
+- **(No longer so since slices 3 and 4, 2026-11-25.) It was a card with no page.** The To submit tab
+  now shows the card, and the page's own limits are in
+  [the dashboard's three writes and the "To submit" page](#the-dashboards-three-writes-and-the-to-submit-page).
+  (Slice 2, the stored live check, has its limits in [the next section](#the-stored-live-check).)
+  The dashboard server on this machine was restarted on the final code later that day by the session
+  that built the page.
+- **Containment is at the level of the folder.** `app._artifact_dir` requires the folder to resolve
+  inside `artifacts/`; the files in it are then read by name. A hard link inside an artifact folder to
+  a file elsewhere is read as that folder's file. The older file route
+  (`/api/reviews/{id}/files/{name}`) is the same. It takes write access to `artifacts/` to make one.
+- **Invalid UTF-8 in a TEXT column of a review's rows is still a 500**, from the JSON encoding of the
+  answer. It predates the slice (`/api/reviews` is the same) and was not changed. The card's own
+  handling of rows of the wrong shape is for values of the wrong type, which the tests cover.
+- **The known terms' notes are not on the card.** What the pipeline wrote about the known terms it
+  verified against is in the artifact's `verification.md` only, not in a row, and the card reads rows
+  and three files (`b<number>.txt`, `program.*`, `executed.*`). Read `verification.md` and the
+  README beside it.
+- **The 500-character DATA limit and the two URLs are unverified against the live forms.**
+  `DATA_LIMIT_CHARS`, `https://oeis.org/edit?seq=A...` and `https://oeis.org/SubmitB.html` are as
+  recorded in `data/review1/SUBMISSION.md` on 2026-09-28. Nothing in the project has used the forms.
+  They stay unverified until review #1 is submitted by hand, which the plan puts before Part B is
+  trusted for a second win.
+- **Another submitter's pending draft on OEIS is invisible.** The card knows the local mirror, which
+  holds published entries as of the last sync. An edit of the same entry that is waiting for OEIS's
+  editors is not in it, and is not in the live check of slice 2 either
+  ([below](#the-stored-live-check)).
+- **The b-file's line endings are an open question.** Review #1's prepared copy is CRLF, as the
+  artifact was written on Windows; every published b-file cached here is LF; SubmitB.html states no
+  rule. Both downloads are offered and the card decides nothing. To be settled by what the upload
+  form accepts for review #1.
+- **A stale result is seen only as far as the last sync saw.** The block for terms the mirror already
+  has compares with `sequences`, which a sync writes. Terms published since the last sync are seen
+  by slice 2's stored live check, once it can be stored: **on this machine's real database it cannot
+  be until the user runs the one-time migration** (2026-11-25), so until then this block is the only
+  guard and the entry is re-opened by hand (step 7 of the review checklist).
+- **The executed file is checked only if it can be read whole.** `executed.gp` or `executed.py` is
+  searched for the conjectural words and for characters that do not show, but when it is absent,
+  larger than 256 KiB or unreadable, the card says nothing about it (`submission._program` drops the
+  reason). The program file itself blocks the card in those cases.
+- **A conjectural program that says so nowhere is not flagged**, as everywhere else in the project
+  ([strategies](#strategies)); and for a Python program the words are searched in the whole text,
+  code included, so a variable named `heuristic` is a flag. A flag costs one look.
+- **The date on the extensions line is the server's local date when the card was asked for**, not the
+  date of the submission.
+- **The name file is trusted as far as its characters.** Any first line of letters, digits, spaces and
+  `. , ' ’ - ( )` is used; nothing checks that it is a name OEIS knows.
+- **The mutation run of the slice was made on a copy of the code**, not in the working tree
+  (`data/item58/mutate_partB.py`), and names only `tests/test_submission.py` and
+  `tests/test_dashboard.py` as the tests that must kill a mutant. Its result is in
+  `data/item58/mutation_partB_slice1.txt` (103 mutants, none surviving in the third and last run, by
+  that file's last line on 2026-11-25); a clean run pins the 103 conditions it lists and says nothing
+  about a condition that has no mutant.
+
+### The stored live check
+
+History item 58, Part B, slice 2 (2026-11-25, uncommitted): `oeisbot/livecheck.py`, the three live
+columns and the status `published` in `oeisbot/db.py`, `scripts/migrate_reviews_partB.py`, the
+daemon's nightly review check, `oeisbot review check ID` and the checked close
+([pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck),
+[daemon](daemon.md#the-nightly-review-check),
+[data and schema](data-and-schema.md#reviews-the-human-queue)). Each line was checked against the
+code on 2026-11-25 unless it says otherwise. Those marked *(review, not taken)* are findings of the
+slice's two adversarial reviewers that were deliberately left; their reports are not on disk, and the
+wording here is from the building session's summary, checked against the code where the line says
+how.
+
+**The state of the real project**
+
+- **Nothing of it has run on the real database, and none of it can until the user runs the
+  migration.** The real `reviews` table is unmigrated on 2026-11-25. Until the user runs
+  `scripts/migrate_reviews_partB.py` the nightly check is skipped with a warning, `review check` and
+  `review set ID published` are refused, and the card has no live answer
+  ([operations](operations.md#migrating-the-reviews-table-once)). The migration has been run on copies
+  of the real database only, by the session that built it.
+- **No request of the live check has ever been made to oeis.org.** Every test gives `fetch` a fake
+  getter. The first real one will be the first `oeisbot review check` or the first night after the
+  migration. In particular, the rule "a 404 for the b-file is not an answer" rests on the belief that
+  oeis.org serves a b-file for every entry, for which the evidence is five synthesized files among
+  the 71 in this project's cache and no `.absent` marker (counted 2026-11-25). If oeis.org answers 404
+  for some entry's b-file, that entry's reviews are unreadable every night, which is the safe
+  direction and would be seen as a warning. A385331, review #1's entry, is one of the five.
+
+**What the answer means**
+
+- **`live` means seen on oeis.org, never "accepted".** The check sees that the terms are in the live
+  entry's DATA or b-file. It does not know who put them there, or whether an editor has approved the
+  edit that did. Closing a review as `published` records that the terms are on the site, whoever
+  submitted them; the note keeps the status the review had.
+- **A result's pending draft in another submitter's queue is invisible.** A `still_new` answer says
+  the published entry does not have the terms. An edit of the same entry that is waiting for OEIS's
+  editors shows in no request the check makes. Two people can each hold an unpublished extension of
+  one entry and each see `still_new`.
+- **`still_new` is as old as its `live_checked_at`.** The card treats it as a promise for one day
+  (`submission.LIVE_CHECK_STALE`) and blocks after that; the terms can be published a minute after a
+  check. Step 7 of the review checklist, re-opening the entry just before submitting, is not replaced.
+- **A `live`, `partly_live` or `disagrees` answer blocks the card however old it is**, until a newer
+  check replaces it. A disagreement that oeis.org has since corrected goes on blocking until the next
+  successful check of that review.
+- **`disagrees` does not say who is wrong.** A live term that differs from the artifact's at a known
+  index means the entry was changed after the run, or the run's known terms were wrong; at a new index
+  it means someone published a different value. The sentence names the index and never a value, so
+  the comparison has to be made by hand.
+- **The offset "the run used" is taken from the artifact's b-file** (its first index), not from the
+  attempt row or the entry as it was. They are the same for an artifact the pipeline wrote; a
+  hand-edited artifact b-file moves it.
+
+**The publish gate**
+
+- **The gate asks the local mirror, so it lags a sync.** `oeisbot review set ID published` is refused
+  while an attempt would still start from the old known terms, and what an attempt would read comes
+  from the local mirror and the cached b-file (`livecheck.mirror_behind`,
+  `attempt.offline_known_terms`). So on the day the terms appear on oeis.org the review usually cannot
+  be closed until the next sync has pulled them: the night's own sync, or `oeisbot sync` by hand. The
+  refusal says so.
+- **The gate lets a review through whenever an attempt could not decide its known terms offline**
+  (`offline_known_terms` returns `None`, or raises): the entry is missing from the mirror, its b-file
+  would have to be downloaded, or its terms are inconsistent. The reasoning is that such an attempt
+  would download or skip, and not start from stale terms. It is not checked that the download would
+  bring the new terms.
+- **`db.publish_review`'s default gate is the plainer one** (`db.mirror_behind`, from the `sequences`
+  row alone). A caller that does not pass `livecheck.mirror_behind` gets a gate that cannot be passed
+  in two cases the slice's review found: an entry's `data_terms` is not refreshed by a sync once it
+  has left `more` (that case the default gate handles by not waiting for an entry with `in_more = 0`),
+  and `bfile_last_index` cannot move while a review is open. The command line passes the better gate,
+  and so does the dashboard's `publish` endpoint (`app.review_publish`, slice 3).
+- **`--force` skips everything and records less.** It is the plain status write: no live check, no
+  mirror condition, any current status, no `published (was ...)` line, and a `--note` given with it
+  replaces the review's note.
+- **(Fixed in slice 3, 2026-11-25.) The note of a checked close was written in a second
+  transaction.** `oeisbot review set ID published --note TEXT` closed the review through
+  `db.publish_review`, which committed, and then appended the note with a separate `UPDATE` in
+  `cli.cmd_review`. `publish_review` now takes the note and writes it in the close's own transaction,
+  and the command and the dashboard both pass it there
+  (`test_a_note_given_with_the_close_is_written_in_the_same_transaction`).
+- *(review, not taken)* **Reopening and closing again stacks lines in the note.** Each close appends
+  `published (was <status>)`; a review closed, reopened and closed again carries two
+  (`tests/test_reviews_partB.py`, `test_closing_twice_after_a_reopen_keeps_both_lines_of_the_note`,
+  which pins it as the behaviour).
+
+**The fetch**
+
+- *(review, not taken)* **A slow server can hold the step.** `bfile.http_get` reads the whole
+  response (`resp.read()`) before `livecheck`'s 16 MiB cap is applied to it, and its 60 s timeout is
+  per socket operation, not for the request. A server that trickles bytes can therefore hold one
+  request far longer than 60 s and deliver more than the cap before it is refused. In a night the
+  backstop is the watcher: once a stop has been asked for (by `--stop` or by the window closing) and
+  1,200 s have passed (`STOP_GRACE_S`), it ends the process. Without a stop request nothing bounds it
+  before the window closes. `oeisbot review check` at a console has Ctrl-C.
+- **The requests are not interruptible, and a stop is looked at only between reviews.** With one open
+  review that is two requests; with many, each waits its turn at one request a second.
+- *(review, not taken)* **A live b-file with even one malformed line makes its entry unreadable every
+  night.** Strict on purpose: a b-file response that is not one must never be read as "no b-file".
+  The cost is that a real b-file on oeis.org holding one bad line, a term of more than about 10,000
+  digits (a line over 10,040 characters, `MAX_LIVE_LINE_CHARS`), or more than 16 MiB, cannot be
+  checked at all until it changes there. The review then keeps its last answer, or none, and on a
+  migrated database its card stays blocked for want of a fresh check.
+- **`<html` or `<!doctype` anywhere in the body refuses the b-file**, a comment line of a real b-file
+  that happened to contain either included.
+- **Nothing is retried.** A night's check that meets a network fault leaves the review with its older
+  answer until the next night or a `review check` by hand; on a migrated database the card of that
+  review is blocked once the older answer is a day old.
+
+**The nightly step and the command**
+
+- *(review, not taken)* **"Once a window" is once per start.** Nothing records that the check was
+  made, so a daemon started twice in one night checks twice: two more requests per open review.
+- *(review, not taken)* **`review check` opens the database before it takes the writers' lock.**
+  `cli.cmd_review` calls `db.connect()` first, which runs the schema script (`CREATE TABLE IF NOT
+  EXISTS`, a no-op on existing tables) and the `INSERT OR IGNORE` of `schema_version`; the lock is
+  taken afterwards in `_review_check`. `review list` and `review set` open the database the same way
+  with no lock at all, as they always have. The commands in `cli.LOCKED` take the lock first.
+- **Nothing tells the classification test about a locked subcommand.** `tests/test_lock.py` lists
+  top-level commands, and `review` is in its unlocked list. That `review check` takes the lock is
+  held by two tests in `tests/test_livecheck.py` instead; a future writer subcommand under an unlocked
+  command needs its own.
+- **The daemon checks `submitted` reviews too, and its "waiting for a person" line does not count
+  them.** The count names `new` and `reviewing`; the check takes all three open statuses.
+- **(Fixed in slice 3, 2026-11-25.) `oeisbot daemon --status` worded the state only for a running
+  daemon.** For one whose process ended during the check it printed `it was reviews at ...`; it now
+  prints `it was checking reviews against oeis.org at ...`, and `syncing the mirror` for one that
+  ended in its sync (`daemon.describe`;
+  `test_status_has_words_for_a_daemon_that_died_while_syncing_or_checking_reviews`). Any other state
+  is still printed as the heartbeat's own word (`paused_disk`, for one).
+- **The dashboard line's wording for the `reviews` state has not been seen in a browser.** The page
+  was rebuilt on 2026-11-25 (`oeisbot/dashboard/static/index.html` is dated Nov 25 14:13, `ls -l`), so
+  the wording is in the built page; no daemon has been in that state while anyone looked.
+
+**The migration**
+
+- *(review, not taken)* **Other tables are compared by row count, not by content.** Before the commit
+  the script checks every `reviews` row column by column, and every other table only for having as
+  many rows as before. The rebuild touches no other table by construction; a fault that changed a row
+  elsewhere without changing a count would not be caught by the script (the backup would still hold
+  the old state).
+- *(review, not taken)* **Only `reviews` and its index are compared with a new database's.**
+  `attempts` and `predictions` already differ textually from what `db.SCHEMA` creates, from earlier
+  `ADD COLUMN`s, and are left exactly as they are (the script's docstring says so; not re-derived for
+  this page).
+- **The backup is a copy of one moment.** Going back by copying it over the database loses everything
+  written since, which with the daemon armed is every night's rows
+  ([operations](operations.md#migrating-the-reviews-table-once), step 7). It has not been needed.
+- **`schema_version` is advisory.** Nothing reads it; the code asks `db.reviews_migrated`, which looks
+  for the three columns and for `'published'` in the table's stored SQL. A table changed by hand to
+  have both would be taken as migrated whatever else differs.
+
+**The mutation runs**
+
+- Made on a copy of the code (`data/item58/mutate_partB.py slice2a` and `slice2b`): 74 and 64 mutants,
+  none surviving in the final runs, by the last line of each result file read on 2026-11-25. A clean
+  run pins the 138 conditions listed and says nothing about one with no mutant. `oeisbot/cli.py` has 6
+  mutants and `oeisbot/dashboard/app.py` 4; `dashboard/src/daemonline.ts` has none (its node test is
+  the only check).
+
+### The dashboard's three writes and the "To submit" page
+
+History item 58, Part B, slices 3 and 4 (2026-11-25, uncommitted): the three POST routes in
+`oeisbot/dashboard/app.py`, `set_review_status`'s `only_from` and `append_note` and the age rule of
+`publish_review` in `oeisbot/db.py`, and the page (`dashboard/src/submit.ts`,
+`dashboard/src/submitview.tsx`). References: [dashboard](dashboard.md#safety-properties) and
+[dashboard](dashboard.md#the-to-submit-tab-slice-4). Lines marked *(review, not taken)* are notes the
+slices' reviewers made and the build left as they are; they are recorded from the building session's
+summary of the reports (the reports are not on disk), each checked against the code where the check
+is named. Version numbers of browsers are the reviewer's and were not checked.
+
+**The write guard** (`app.write_refusal`)
+
+- *(review, not taken)* **Any program on this machine can write.** The guard is four facts about a
+  request (the host check is on; the client address is `127.0.0.1` or `::1`; `Sec-Fetch-Site:
+  same-origin` is present; the body is declared `application/json` with a `Content-Length` of at most
+  16,384), and there is no secret among them. A local program that sends those headers passes; so
+  does `curl` with them typed in. The guard is against a web page in a browser, on another site or
+  on another port of this machine, and against another machine. A local program could also write the
+  database file directly. The project's own sandboxed programs cannot make the request: the sandbox
+  gives them no network ([sandbox](sandbox.md)).
+- *(review, not taken)* **A browser that sends no Fetch Metadata can read the page and cannot write
+  from it.** Every write is then refused with `writes are accepted from the dashboard's own page
+  only`, the page's own included. The reviewer named Chrome before 76, Firefox before 90 and Safari
+  before 16.4 (not checked for this page).
+- *(review, not taken)* **Under `--host <a LAN address>` no write works**, from the machine itself
+  either: a request to that address does not come from a loopback address
+  (`writes are accepted from this machine only`), and by the reviewer's statement browsers send no
+  `Sec-Fetch-*` header to a plain-http origin that is not loopback (not checked). Under a wildcard
+  `--host` every write is refused by the first condition, which is tested. Reading works in both.
+- *(review, not taken)* **`[127.0.0.1]` is accepted as a `Host`.** `app.host_name` strips brackets
+  from anything made of hexadecimal digits, colons and dots, so a bracketed IPv4 address names the
+  same host as the bare one. Harmless: it is still this server's own name.
+- **The guard is one function called from the middleware, for every method that is not GET or
+  HEAD.** A route that wrote in answer to a GET would not pass through it. One test holds the line:
+  `test_the_write_routes_are_exactly_these_three_and_every_other_route_only_reads` calls every GET
+  route once and requires read-only connections and an unchanged home. It calls each with one set of
+  parameters; a GET that wrote only for some other parameter would not be caught by it.
+- **The client address is the socket's only because uvicorn is started with `proxy_headers=False`**
+  (`cli.cmd_dashboard`, tested). The app served by another launcher (`uvicorn oeisbot.dashboard.app:app`
+  typed by hand) gets uvicorn's default, which takes the address from `X-Forwarded-For` when
+  `FORWARDED_ALLOW_IPS` trusts the peer; and `ALLOWED_HOSTS` is then the three loopback names
+  whatever address that launcher binds.
+- **`/api/openapi.json` is still served**, the machine-readable description of the API, the three
+  POST routes included. Only the interactive pages (`/api/docs`, ReDoc) are off.
+
+**The three endpoints**
+
+- *(review, not taken)* **"Check now" has no total deadline.** Its two requests go through
+  `bfile.http_get`, whose 60 s timeout is per socket operation, and it holds the writers' lock for as
+  long as they take. A peer that stalls can therefore hold the lock; a daemon whose window opens
+  meanwhile (22:00) waits for the lock and tries again every 60 s while its window is open
+  ([daemon](daemon.md)). The request also occupies one of the server's worker threads until it ends.
+  Nothing cancels it but the end of the server process.
+- **Every write needs SQLite's write lock twice.** `db.connect` for a writable connection runs the
+  schema script before the endpoint's own transaction, so a database another writer holds is a 503
+  (`the database is busy (...); try again`) on all three routes, `status` included, within SQLite's
+  5 s busy timeout. The page shows the sentence and nothing retries.
+- **"Mark submitted" has no condition on the server beyond `PAGE_MOVES`** (decided, not changed): a
+  `new` or `reviewing` review can be posted to `submitted` whatever its card's blocks or its live
+  answer say, and on an unmigrated database too. The two boxes are the page's rule, not the
+  server's; the mark records the person's own act.
+- **`reviewing` posted for a review that is already `reviewing` is a 409** (decided, not changed).
+  The page does not send it: its tick posts only for a `new` review.
+- **A page note can only be added to, never corrected.** The page's notes append
+  (`append_note=True`), each of at most 2,000 characters, and the stored note has no cap of its own;
+  `oeisbot review set ID STATUS --note TEXT` replaces the whole note, the method of the independent
+  check included.
+- **The note rule is stricter than a console's.** A carriage return is refused (`U+000D`), so a note
+  pasted with Windows line endings is refused until retyped; the page's Note field is a single line
+  and cannot hold one. Emoji and every script are accepted; the rule refuses Unicode categories Cc
+  (but for line feed and tab), Cf, Cs, Co, Zl and Zp. A note written at a console is not held to it.
+- **A 422's `msg` is pydantic's wording**, not the project's (`String should have at most 2000
+  characters`), and may change with a pydantic upgrade; one test pins that one sentence.
+- **`publish` needs an answer under a day old, by the server's clock**, with five minutes of slack
+  ahead. A machine whose clock was wrong when the check was stored may find a real `live` answer
+  refused as "dated in the future"; check again.
+- **The dashboard's writes are guarded against a test by `db.connect` alone.** `app.py` holds no
+  `guard.refuse_if_real` call of its own (the build plan asked for one before each write): the
+  writable `db.connect` every write begins with refuses the real database under a test, and "Check
+  now" goes on through `lock.writer` and `bfile.http_get`, which have their own.
+
+**The page**
+
+- *(review, not taken)* **Four texts are shown without being made visible.** `name`, `note`,
+  `stopped.detail` and `program.origin` are text nodes, so they cannot become markup, but they do
+  not go through `submission.visible`: a right-to-left override in one can reorder its own line on
+  the screen. None of them is part of a line that can be copied. (A note written through the page
+  cannot hold such a character; one written at a console can.)
+- *(review, not taken)* **A successful Copy is announced only by a short status text**, "Copied",
+  shown for 2.5 seconds in a `role="status"` span. Nothing else changes.
+- *(review, not taken)* **A locked chip is a `<span>` and cannot be focused.** A keyboard user does
+  not land on a locked download or link; the reasons it is locked are in the list above the lines.
+- *(review, not taken)* **A review whose status the page does not know is in no group.**
+  `groupReviews` places `new`, `reviewing` and `submitted`; anything else (a sixth status added
+  later) appears on the Review inbox only.
+- *(review, not taken)* **An error is lost if the tab is switched during a request.** The card is
+  unmounted, and its answer is dropped (`alive.current`); the write itself is not undone.
+- *(review, not taken)* **Some decisions are still made in `submitview.tsx`, which node cannot
+  test.** Those that can be seen in the file: when the tick posts `reviewing` (both boxes ticked for
+  the first time, the review `new`, no write in flight, the card not stale); when **Check now** is
+  enabled (`live_available`, no write in flight, not stale); that **Close as published** is drawn at
+  all (`closable` and not stale) and that the marks row is drawn for an open review or a closable
+  one; that Reject needs a note and a second press, and what cancels the first press (a tick, a
+  change of the note, Mark submitted, a changed fingerprint); the empty-state sentence; which of the
+  two "no line" reasons the Extensions line shows; and that `shownBlocks` is used for display only.
+- **The page was seen in one browser, one theme and one size.** Not seen: the light theme, a narrow
+  window, a keyboard-only pass, a screen reader, a card whose answer is `disagrees`, the "no longer
+  new" group, a card with flags, what Copy puts on the clipboard, and the bytes a browser saves from
+  a download ([dashboard](dashboard.md#seen-in-a-browser-and-not-seen)).
+- **Everything the page did in a browser it did to a scratch copy.** No button has been pressed
+  against the real database, which is unmigrated; the first real Check now, mark and close will be
+  the user's.
+- **The ticks prove nothing.** They are two checkboxes and a text field; the method must hold one
+  letter or digit. The page records the method in the note and cannot know whether a check was made.
+- **Reject's second press is a guard against a slip, not a confirmation dialog**: the two presses are
+  on buttons in the same place, and the first is cancelled by any tick or keystroke in the note.
+- **The page polls.** A card is re-read every 15 s (`useApi`'s default), so a change made elsewhere
+  (a console, the daemon's check) shows within that time and not at once; a write from the page
+  refreshes at once.
+- **There are 29 node tests for `submit.ts` and none for `submitview.tsx`**, and no mutation run of
+  either: the mutation harness mutates Python.
+
+**The mutation run of slice 3**
+
+- Made on a copy of the code, in two parts (`data/item58/mutate_partB.py slice3 1-27` and `28-54`):
+  54 mutants (44 of `app.py`, 8 of `db.py`, 1 of `cli.py`, 1 of `daemon.py`), none surviving in the
+  final runs by the last line of each result file read on 2026-11-25. A clean run pins the 54
+  conditions listed and says nothing about one with no mutant. One mutant was removed from the list
+  as equivalent: it survives only because the middleware has a second, older `Sec-Fetch-Site` check
+  behind `write_refusal`, so **if that older check is ever removed, the removed mutant becomes a real
+  hole** (the comment in `mutants_partB.py` says so).
 
 ## Observations from real runs
 

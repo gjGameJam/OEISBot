@@ -75,7 +75,9 @@ flowchart TD
    [known limitations](known-limitations.md#the-pick-map) for its edges.
 
 The full sync takes about 70 seconds, and the snapshot about 6 more. The 2026-09-17 snapshot has 26,814 candidates, 186 of them
-`fini,more`.
+`fini,more`. The mirror as synced on 2026-11-25 (commit `be2f360122`) has 27,083 candidates, and 296 rows
+of the table are sequences that were `more` then and are not now (`select in_more, count(*) from
+sequences group by 1` on a read-only connection, that day; the `fini,more` share was not recounted).
 
 ## 2. Selection: `oeisbot run -n N [--alpha A] [--seed S] [--model]`
 
@@ -119,7 +121,12 @@ then picks sequences with `select.candidates` and `select.pick`.
   `no_supported_program`, 383 `verify_out_of_reach`, 141 `all_programs_dead_ends`) and the `--all` pool is
   26,745 with 16 left out (11 `too_few_known_terms`, 5 `conjectural_program`: A162762 and A162764, whose
   reviews are `rejected`, are now dropped before this check and no longer counted by it). Both from the
-  real `attempt.session_pool` on the live database, read-only. `oeisbot queue` and `oeisbot pick` apply the same check
+  real `attempt.session_pool` on the live database, read-only. **On 2026-11-25**, after the first sync
+  since 2026-09-17, the PARI pool at the default budgets is 3,367 with 1,987 left out (1,455
+  `no_supported_program`, 394 `verify_out_of_reach`, 138 `all_programs_dead_ends`) and the `--all` pool
+  is 27,015 with 15 left out (11 `too_few_known_terms`, 4 `conjectural_program`), from `oeisbot queue
+  --limit 0` and `oeisbot queue --all --limit 0` that day; these are the last figures taken before the
+  daemon's nights, which move them with every sync and session. `oeisbot queue` and `oeisbot pick` apply the same check
   with the default budgets (`--all` standing for the `--model` pool); `fetch-bfiles` and the dashboard's
   Queue tab do not.
 - **Difficulty.** Recomputed from the current row at pick time (so b-file facts gathered since the last
@@ -426,6 +433,93 @@ original session and timestamps, and `verification.md` shows the note of the re-
 ran.
 
 The folder contents are described in [data and schema](data-and-schema.md#artifact-folders).
+
+### The stored live check: `oeisbot.livecheck`
+
+History item 58, Part B, slice 2 (2026-11-25; uncommitted). The re-check above is asked once, at the
+moment a win is recorded. A review can then wait for weeks, and whether its terms are still
+unpublished is a different question asked later and repeatedly: by the daemon once a night for every
+open review ([daemon](daemon.md#the-nightly-review-check)) and by `oeisbot review check ID`
+([operations](operations.md#checking-a-review-against-oeisorg)). The answer is stored on the review's
+row (`live_checked_at`, `live_state`, `live_last_index`;
+[data and schema](data-and-schema.md#reviews-the-human-queue)), and the dashboard's "To submit" card
+reads the stored answer and never makes a request itself. **On this machine's real database nothing
+can be stored yet: the `reviews` table is unmigrated as of 2026-11-25**
+([operations](operations.md#migrating-the-reviews-table-once)).
+
+**What is compared** (`livecheck.check_review`, then `check`, `fetch` and `classify`):
+
+1. *Ours.* The terms in the review's artifact b-file, known and new, read with the same strict reader
+   the card uses (`submission.read_bfile`). The folder must be under `artifacts/`, the file must have
+   no problem, the review's indices must be whole numbers, and the file must start before the first
+   new index and end exactly at the last one. Otherwise the check is refused before any request
+   (`Unreadable`). The offset the run used is taken to be the artifact's first index.
+2. *Theirs.* Two GETs through `ingest.bfile.http_get`: the entry in internal format
+   (`https://oeis.org/search?q=id:A123456&fmt=text`) and its b-file
+   (`https://oeis.org/A123456/b123456.txt`). `fetch` writes nothing; the b-file cache in `data/bfiles/`
+   is the pipeline's and is not refreshed from here.
+3. *The answer* (`classify`, a pure function), decided in this order:
+   - the live entry's offset is not ours → **`disagrees`**;
+   - any index that is both among our terms and in the live DATA or the live b-file, with a different
+     value there → **`disagrees`**, whether the index is a known term or a new one. Values are
+     compared as decimal text. This is looked for before anything else is counted, so agreement
+     elsewhere cannot hide it;
+   - none of the new indices is live → **`still_new`**;
+   - all of them are → **`live`**;
+   - otherwise → **`partly_live`**.
+
+   With it goes the last live index: the largest n such that every new index from the first up to n is
+   live, or nothing when the first new index is not. And one sentence for a person, which names
+   indices and never a term's value. Two notes may be attached whatever the state: the live entry no
+   longer carries `more`; the live entry is marked `dead`.
+
+**What is not an answer.** `fetch` raises `livecheck.Unreadable`, and then nothing is stored and the
+review keeps the answer it had, for: a 404 for the entry; a response that does not parse as that
+entry; an entry with no readable DATA terms; an entry without a readable `%O` line (the parser would
+read that as offset 0, and a false disagreement would be stored as a fact); a network fault, a
+timeout, an HTTP error or a connection dropped inside a body (`URLError`, `OSError`,
+`http.client.HTTPException`, `ValueError`); and a b-file response that is not the whole b-file
+(`_live_bfile`): a 404, more than 16 MiB (`MAX_LIVE_BFILE_BYTES`), `<html` or `<!doctype` anywhere in
+the body, a body that does not end with a line ending, a line longer than 10,040 characters
+(`MAX_LIVE_LINE_CHARS`), a line that is not `n value`, an index given twice, no terms at all, or a
+last index below the last index of the entry's own DATA.
+
+**The b-file half is strict on purpose, and must stay so.** DATA is cut short on a long entry, so the
+b-file is the only place an entry's later terms show. If a response that is not a b-file (a rate-limit
+sentence sent with status 200, an empty body, a page, a body cut off before the new terms) were read
+as "this entry has no b-file", the answer would be made from DATA alone and would be `still_new`: the
+one wrong answer that invites submitting terms that are already published. The slice's review found
+exactly that in the first version (`tests/test_livecheck.py`,
+`test_a_bfile_response_that_is_not_the_whole_bfile_is_unreadable_and_never_still_new`, 14 cases). A
+404 is not "no b-file" either: oeis.org serves a b-file for every entry, made from DATA when nobody
+uploaded one. The evidence in this project's cache: of the 71 files under `data/bfiles/`, 5 begin `#
+A... (b-file synthesized from sequence entry)` (A162762, A162764, A343990, A343991, A385331) and
+there is no `.absent` marker among them (`ls -R` and a search for the comment line, 2026-11-25).
+
+**How it differs from `attempt.recheck`**, which is left exactly as it was and is not reused:
+
+| | `attempt.recheck` (stage 7, step 3) | `livecheck` |
+|---|---|---|
+| When | once, just before a win is recorded | later and repeatedly, for a review that is waiting |
+| Answer | yes or no, with a sentence | one of four states, a last live index, a sentence, notes |
+| Could not read the live entry | counted as "not new" (the win is not published unchecked) | `Unreadable`: nothing is stored |
+| A response that is not a b-file | `<html` in the first 500 characters is `bfile.UnexpectedResponse` and is retried; a 404 is taken as "no b-file" and DATA is used alone; anything else is parsed for what `n value` lines it has | `Unreadable`, in every form listed above |
+| What is compared | the new terms only | every term of the artifact, known and new |
+| Offsets | not compared | a changed offset is `disagrees` |
+| The b-file cache | overwritten (`fetch(..., refresh=True)`) | not touched |
+| Retries | twice, after 30 s and 120 s, inside a session | none: one try, and the next night or the next command tries again |
+
+**One test holds the two to the same answer** where both can express it:
+`tests/test_livecheck.py`, `test_recheck_and_the_live_check_agree_on_whether_the_terms_are_new`, seven
+cases (nothing live, in DATA or in a b-file; all live; some live in DATA; some live in the b-file
+only; a disagreement in DATA; a disagreement in the b-file). In each, `recheck` says "still new"
+exactly when the live check says `still_new`. If either function is changed, that test is where a
+difference between them shows.
+
+**What `live` does not mean, and what `still_new` cannot see**: `live` is "seen on oeis.org", by
+whoever put the terms there, never "accepted"; and a result that is `still_new` may have a draft
+waiting in another submitter's queue, which no request shows
+([known limitations](known-limitations.md#the-stored-live-check)).
 
 ## 8. Session end: `db.finish_session`
 

@@ -4,6 +4,7 @@ import "./styles.css";
 import { daemonLine, type DaemonReport } from "./daemonline";
 import { fmtInt, tabKeys, useApi } from "./lib";
 import { PickMapView } from "./pickmap";
+import { SubmitView } from "./submitview";
 import { AttemptsView, EstimatorView, HistoryView, QueueView, ReviewsView } from "./views";
 
 const TABS = [
@@ -12,6 +13,7 @@ const TABS = [
   { id: "queue", label: "Queue", view: QueueView },
   { id: "attempts", label: "Attempts", view: AttemptsView },
   { id: "reviews", label: "Review inbox", view: ReviewsView },
+  { id: "submit", label: "To submit", view: SubmitView },
   { id: "history", label: "Run history", view: HistoryView },
 ] as const;
 

@@ -27,6 +27,8 @@ const PAUSED: Record<string, string> = {
   paused_disk: "paused, the disk is nearly full", paused_ram: "paused, memory is short",
   paused_machine: "paused, the machine was short of disk or memory",
 };
+/** What a daemon whose process ended without finishing was doing, where the state's own word does not read. */
+const ENDED_WHILE: Record<string, string> = { sync: "syncing the mirror", reviews: "checking reviews against oeis.org" };
 
 /** "3 min", "2 h 5 min": how long ago, to the minute. */
 export function ago(ms: number): string {
@@ -58,12 +60,13 @@ export function daemonLine(r: DaemonReport, nowMs: number): DaemonLine {
     if (!r.heartbeat) return { tone: "idle", text: "Daemon has not run here", notes };
     if (b.state !== "stopped") {
       return { tone: "warn", notes,
-               text: `Daemon is not running, and its last run did not finish (it was ${b.state ?? "starting"} when its process ended)` };
+               text: `Daemon is not running, and its last run did not finish (it was ${ENDED_WHILE[b.state ?? ""] ?? b.state ?? "starting"} when its process ended)` };
     }
     return { tone: notes.length ? "warn" : "idle", text: `Daemon not running; last night: ${b.detail ?? "finished"}`, notes };
   }
   const doing = b.state === "running" ? (b.a_number ? `running ${b.a_number}` : (b.detail ?? "between picks"))
     : b.state === "sync" ? "syncing the mirror"
+    : b.state === "reviews" ? "checking reviews against oeis.org"
     : PAUSED[b.state ?? ""] ?? (b.state ?? "starting");
   const tier = b.state === "running" && b.tier ? ` at tier ${b.tier}` : "";
   const closes = clock(b.window_ends);

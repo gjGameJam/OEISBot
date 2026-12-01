@@ -324,6 +324,7 @@ class Night(Daemon):
         self.pools_built: list[str] = []
         self.slept: list[float] = []
         self.synced = 0
+        self.review_checks = 0
         self.sync_error: Exception | None = None
         self.mode = lambda a: "wrong_term"
         self.on_sleep = lambda: None
@@ -357,6 +358,9 @@ class Night(Daemon):
     def beat(self, **changes):
         super().beat(**changes)
         self.beats.append(json.loads(json.dumps(self.state)))
+
+    def check_reviews(self):
+        self.review_checks += 1         # the real one has its own tests; a night here asks oeis.org nothing
 
     def sync_mirror(self):
         self.synced += 1
@@ -469,6 +473,12 @@ def test_a_failed_sync_is_a_warning_and_the_night_goes_on(home):
     assert warning.startswith("sync failed (RuntimeError: git fetch failed); going on with the mirror as it is")
     assert "last pulled 2026-11-20" in warning and any(warning in line for line in night.lines)
     assert [b["state"] for b in night.beats][:2] == ["starting", "sync"]
+    # while the night's own sync runs, `--status` already says when the mirror was last pulled (it said
+    # "unknown" on 2026-11-25, in the user's first watched run, which was stopped during the fetch)
+    during_sync = night.beats[1]
+    assert during_sync["synced_at"] == stamp(NOW - timedelta(days=2))
+    assert "mirror last synced 2026-11-20" in daemon.describe(
+        {"running": True, "armed": True, "other_command": None, "heartbeat": during_sync})
     quiet = Night(conn, sync=False)
     quiet.run()
     assert quiet.synced == 0 and quiet.sessions and daemon.read_heartbeat()["warnings"] == []
@@ -1003,7 +1013,9 @@ def test_the_heartbeat_says_what_the_daemon_is_doing(home):
     assert beat["at"] == beat["progress_at"] == "2026-11-23T07:00:00+00:00"
     assert beat["stop_reason"] is None and beat["stopping_for_s"] is None and beat["warnings"] == []
     assert night.beats[0]["state"] == "starting" and night.beats[0]["reviews_waiting"] == 0
-    assert {"state": "running", "detail": "building the pool"}.items() <= night.beats[1].items()
+    # item 58, Part B: with or without a sync, the reviews' live check comes before the first session
+    assert night.beats[1]["state"] == "reviews" and night.review_checks == 1 and night.synced == 0
+    assert {"state": "running", "detail": "building the pool"}.items() <= night.beats[2].items()
     final = daemon.read_heartbeat()
     assert final["state"] == "stopped" and final["a_number"] is None and final["detail"] == "nothing left to draw at any tier"
 
@@ -1528,8 +1540,8 @@ def test_a_log_line_the_console_cannot_show_does_not_stop_anything(home, monkeyp
     log("daemon: still here")
     lines = next((tmp / "logs").glob("daemon-*.log")).read_text(encoding="utf-8").splitlines()
     assert [l[9:] for l in lines] == ["daemon: A000796 Decimal expansion of π", "daemon: still here"]
-    # and a log directory that cannot be written still leaves the console
-    monkeypatch.undo()
+    # and a log directory that cannot be written still leaves the console (the second `setattr` replaces
+    # the first; no `monkeypatch.undo()`, which would take the `home` paths and the wall away with it)
     (tmp / "blocked").write_text("a file where the directory should be")
     shown: list[str] = []
     monkeypatch.setattr(builtins, "print", lambda *a, **k: shown.append(a[0]))
@@ -1575,22 +1587,28 @@ def test_an_unarmed_start_does_nothing_at_all(home, monkeypatch, capsys):
     touches neither the lock, nor the database, nor the heartbeat: only its log."""
     conn, tmp = home
     assert daemon.disarm() is True and not daemon.is_armed()
-    monkeypatch.setattr(db, "connect", lambda *a, **k: pytest.fail("the database was opened"))
-    monkeypatch.setattr(lock, "writer", lambda *a, **k: pytest.fail("the writers' lock was taken"))
-    monkeypatch.setattr(daemon, "keep_awake", lambda on: pytest.fail("the machine was asked to stay awake"))
-    monkeypatch.setattr(Daemon, "run", lambda self: pytest.fail("a night was started"))
-    assert daemon.command(Args(window="always")) == 2
-    assert daemon.command(Args()) == 2
-    text = _daemon_log(tmp)
-    assert text.count("daemon: not started: not armed. A night runs here only after `oeisbot daemon --arm`") == 2
-    assert daemon.read_heartbeat() is None and not lock.lock_path().exists()
-    assert "not started: not armed" in capsys.readouterr().out
+    # These four are taken back by their own context, never by `monkeypatch.undo()`: that also undoes the
+    # `home` fixture's paths and the wall in conftest.py, and the rest of the test then reads the REAL
+    # project. It did until 2026-11-25, and failed the day the user armed the real daemon, because the
+    # real `--status` no longer said "not armed".
+    with pytest.MonkeyPatch.context() as only_here:
+        only_here.setattr(db, "connect", lambda *a, **k: pytest.fail("the database was opened"))
+        only_here.setattr(lock, "writer", lambda *a, **k: pytest.fail("the writers' lock was taken"))
+        only_here.setattr(daemon, "keep_awake", lambda on: pytest.fail("the machine was asked to stay awake"))
+        only_here.setattr(Daemon, "run", lambda self: pytest.fail("a night was started"))
+        assert daemon.command(Args(window="always")) == 2
+        assert daemon.command(Args()) == 2
+        text = _daemon_log(tmp)
+        assert text.count("daemon: not started: not armed. A night runs here only after `oeisbot daemon --arm`") == 2
+        assert daemon.read_heartbeat() is None and not lock.lock_path().exists()
+        assert "not started: not armed" in capsys.readouterr().out
     # --status, --stop and --task-xml need no arming: they start nothing
-    monkeypatch.undo()
+    assert config.DATA == tmp / "data"                  # still the test's own directory, not the real one
     monkeypatch.setattr(Daemon, "run", lambda self: pytest.fail("a night was started"))
     assert daemon.command(Args(status=True)) == 0
     assert "not armed: a start will do nothing until you run `oeisbot daemon --arm`" in capsys.readouterr().out
     assert daemon.command(Args(stop=True)) == 0
+    assert "no daemon is running; nothing to stop" in capsys.readouterr().out
 
 
 def test_arming_is_one_deliberate_command_and_can_be_taken_back(home, monkeypatch, capsys):
@@ -1675,3 +1693,158 @@ def test_a_refusal_at_the_last_moment_is_a_refusal_not_a_fault(home, monkeypatch
     monkeypatch.setattr(Daemon, "run", lambda self: (_ for _ in ()).throw(RealProjectRefused("refused under a test: x")))
     assert daemon.command(Args(window="always", no_sync=True)) == 2
     assert "daemon: not started: refused under a test: x" in _daemon_log(tmp)
+
+
+# ------------------------------------------------------------------ item 58, Part B: the reviews' live check
+
+def test_a_night_checks_the_reviews_once_after_its_sync_and_before_its_sessions(home):
+    conn, _ = home
+    fresh_sync(conn, NOW - timedelta(days=2))
+    night = Night(conn, pools={"base": [cand("A000001")]})
+    night.during_pick = lambda a: night.drain(a)
+    night.run()
+    states = [b["state"] for b in night.beats]
+    assert states[:3] == ["starting", "sync", "reviews"] and states.count("reviews") == 1
+    assert (night.synced, night.review_checks) == (1, 1) and night.sessions
+    assert "checking reviews against oeis.org" in daemon.describe(
+        {"running": True, "armed": True, "other_command": None, "heartbeat": night.beats[2]})
+
+
+def test_a_failed_sync_does_not_cost_the_night_its_review_check(home):
+    conn, _ = home
+    fresh_sync(conn, NOW - timedelta(days=2))
+    night = Night(conn)
+    night.sync_error = RuntimeError("git fetch failed")
+    night.run()
+    assert night.review_checks == 1
+
+
+def test_a_night_that_is_stopped_before_it_starts_checks_nothing(home):
+    conn, _ = home
+    fresh_sync(conn)
+    night = Night(conn, sync=False)
+    night.stop("asked to before anything ran")
+    night.run()
+    assert night.review_checks == 0 and "reviews" not in [b["state"] for b in night.beats]
+
+
+def test_an_unusable_mirror_ends_the_night_before_the_review_check(home):
+    from oeisbot.ingest.oeisdata import MirrorUnusable
+    conn, _ = home
+    fresh_sync(conn, NOW - timedelta(days=2))
+    night = Night(conn)
+    night.sync_error = MirrorUnusable("half rewritten")
+    night.run()
+    assert night.review_checks == 0 and not night.sessions
+
+
+def test_what_the_review_check_could_not_do_is_a_warning_and_never_the_end_of_a_night(home, monkeypatch):
+    """The real `Daemon.check_reviews`, with the check itself replaced: its log lines go to the daemon's
+    log, each review it could not check is a warning in the heartbeat, a fault inside it is one warning,
+    and it is told to stop when the daemon is stopping."""
+    from oeisbot import livecheck
+    conn, _ = home
+    fresh_sync(conn)
+    night = Night(conn, sync=False)
+    seen = {}
+
+    def fake(c, log, should_stop):
+        seen.update(conn=c, stopping=should_stop())
+        log("review #1: still_new (the live entry ends at a(24); the new terms start at a(25))")
+        return 1, ["review #2 was not checked against oeis.org: oeis.org could not be read (URLError)"]
+
+    monkeypatch.setattr(livecheck, "check_open_reviews", fake)
+    Daemon.check_reviews(night)
+    assert seen == {"conn": conn, "stopping": False}
+    assert "daemon: review #1: still_new (the live entry ends at a(24); the new terms start at a(25))" in night.lines
+    assert night.state["warnings"] == ["review #2 was not checked against oeis.org: oeis.org could not be read (URLError)"]
+
+    def broken(c, log, should_stop):
+        raise sqlite3_error("database is locked")
+
+    sqlite3_error = db.sqlite3.OperationalError
+    monkeypatch.setattr(livecheck, "check_open_reviews", broken)
+    Daemon.check_reviews(night)                                  # does not raise
+    assert night.state["warnings"][-1] == ("the reviews' live check failed (OperationalError: database is locked); "
+                                           "the night goes on")
+    night.stop("the window closed")
+    monkeypatch.setattr(livecheck, "check_open_reviews", fake)
+    Daemon.check_reviews(night)
+    assert seen["stopping"] is True
+
+
+def test_the_real_review_check_asks_nothing_when_no_review_is_open(home, monkeypatch):
+    from oeisbot.ingest import bfile
+    conn, _ = home
+    fresh_sync(conn)
+    monkeypatch.setattr(bfile, "http_get", lambda *a, **k: pytest.fail("a request was made"))
+    night = Night(conn, sync=False)
+    Daemon.check_reviews(night)
+    assert night.state["warnings"] == []
+
+
+def test_a_database_not_yet_migrated_is_one_warning_a_night_and_the_night_goes_on(home, monkeypatch):
+    conn, _ = home
+    fresh_sync(conn)
+    monkeypatch.setattr(db, "reviews_migrated", lambda c: False)
+    night = Night(conn, sync=False, pools={"base": [cand("A000001")]})
+    night.during_pick = lambda a: night.drain(a)
+    monkeypatch.setattr(Night, "check_reviews", Daemon.check_reviews)
+    night.run()
+    (warning,) = daemon.read_heartbeat()["warnings"]
+    assert warning.startswith("the live check is skipped: the reviews table has not been migrated")
+    assert "migrate_reviews_partB.py" in warning and night.sessions
+
+
+def test_the_real_review_check_inside_a_night_survives_oeis_being_down(home, monkeypatch, tmp_path):
+    """Not the stub: a night with an open review, whose check meets a dropped connection. One warning in
+    the heartbeat, no status moved, and the sessions run."""
+    import http.client
+    from oeisbot.ingest import bfile
+    from .test_db import make_result
+    conn, tmp = home
+    fresh_sync(conn)
+    monkeypatch.setattr(config, "ROOT", tmp)
+    monkeypatch.setattr(config, "ARTIFACTS", tmp / "artifacts")
+    aid = db.record_attempt(conn, make_result(), started_at=db.now())
+    folder = tmp / "artifacts" / "A000009" / f"attempt-{aid}"
+    folder.mkdir(parents=True)
+    (folder / "b000009.txt").write_bytes(b"0 0\n1 1\n2 2\n3 3\n")
+    conn.execute("UPDATE attempts SET a_number = 'A000009' WHERE id = ?", (aid,))
+    conn.commit()
+    rid = db.add_review(conn, "A000009", aid, str(folder), 2, 3)
+    asked: list[str] = []
+
+    def down(url, timeout=60):
+        asked.append(url)
+        raise http.client.IncompleteRead(b"")
+
+    monkeypatch.setattr(bfile, "http_get", down)
+    monkeypatch.setattr(Night, "check_reviews", Daemon.check_reviews)
+    night = Night(conn, sync=False, pools={"base": [cand("A000001")]})
+    night.during_pick = lambda a: night.drain(a)
+    night.run()
+    assert len(asked) == 1 and night.sessions
+    (warning,) = daemon.read_heartbeat()["warnings"]
+    assert warning.startswith(f"review #{rid} was not checked against oeis.org: oeis.org could not be read (IncompleteRead")
+    assert tuple(conn.execute("SELECT status, live_state FROM reviews WHERE id = ?", (rid,)).fetchone()) == ("new", None)
+    assert not conn.in_transaction
+
+
+def test_a_stop_that_arrives_during_the_review_check_means_no_session(home, monkeypatch):
+    conn, _ = home
+    fresh_sync(conn)
+    night = Night(conn, sync=False, pools={"base": [cand("A000001")]})
+    monkeypatch.setattr(Night, "check_reviews", lambda self: self.stop("asked during the review check"))
+    assert night.run() == "asked during the review check" and not night.sessions
+
+
+def test_status_has_words_for_a_daemon_that_died_while_syncing_or_checking_reviews():
+    """`--status` printed the heartbeat's own word: "it was reviews at ..."."""
+    def died(state):
+        return daemon.describe({"running": False, "armed": True, "other_command": None,
+                                "heartbeat": {"state": state, "at": "T", "warnings": []}})
+    assert "did not finish; it was checking reviews against oeis.org at T UTC when its process ended" in died("reviews")
+    assert "did not finish; it was syncing the mirror at T UTC when its process ended" in died("sync")
+    assert "did not finish; it was running at T UTC when its process ended" in died("running")
+    assert "did not finish; it was paused_disk at T UTC" in died("paused_disk")

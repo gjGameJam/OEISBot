@@ -25,7 +25,7 @@ uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\oeisbot setup
 .venv\Scripts\oeisbot sync
-.venv\Scripts\python -m pytest            # 903 tests, about 100 s; confirms the sandbox works on this machine
+.venv\Scripts\python -m pytest            # 1447 tests, about 100 s until November 2026 and about 140 s since item 58's Part B; confirms the sandbox works on this machine
 ```
 
 Optional dashboard: see [dashboard](dashboard.md#running-it).
@@ -98,8 +98,13 @@ handles Ctrl+C differently, recording the run in hand as `interrupted` (below).
 
 ## Running unattended: `oeisbot daemon`
 
-The full reference is [daemon](daemon.md). **As of 2026-11-23 it has never been run on this machine's
-real data and is not armed; do the [first-night checklist](daemon.md#before-the-first-night) before
+The full reference is [daemon](daemon.md). **On this machine, as of 2026-11-25, it is armed and a
+scheduled task starts it daily at 22:00** (`schtasks /query /tn "OEISBot daemon"`: `Ready`; `ls
+data/daemon` shows `armed`): the user ran the sync by hand, imported the task and armed it that day, and
+made one watched run that was ended during its sync, so no session has yet run under the daemon and the
+first night is that evening ([status](status.md#what-the-user-did-on-2026-11-25)). Until then it had
+never been run on this machine's real data and was not armed. **On any other machine, do the
+[first-night checklist](daemon.md#before-the-first-night) before
 trusting it with a night**, starting with one `oeisbot sync` by hand.
 
 **Arming: the first step, and yours.** A night runs only on a machine where a person has once run
@@ -199,6 +204,9 @@ Prefer `--stop`.
 | ended: `2 sessions in a row raised` | a fault that repeats | read the traceback in the log |
 | `Daemon is not running, and its last run did not finish` (dashboard), `did not finish` (`--status`) | it was killed | nothing: the next start recovers. Check the log if it was not you |
 | `daemon: not started: not armed` (log, exit code 2), `not armed: a start will do nothing ...` (`--status`), `Daemon is not armed ...` (dashboard) | the daemon was started on a machine where `--arm` has not been run, or after `--disarm`. Nothing ran and nothing was touched but the log | if you want nights to run, `oeisbot daemon --arm`; if not, nothing. If you did not start it, find what did (the scheduled task, a script) |
+| `the live check is skipped: the reviews table has not been migrated ...` (a warning, every night) | the database is from before item 58's Part B, slice 2, so the nightly review check cannot store an answer. The night's sessions ran as usual. **This is the state of this machine on 2026-11-25** | run the migration once, by day ([below](#migrating-the-reviews-table-once)); until then nothing is lost but the check |
+| `review #N was not checked against oeis.org: ...` (a warning) | the nightly review check could not get an answer for that one review: oeis.org could not be read, or the response was not the entry or not the whole b-file, or the review's own artifact cannot be used. The review keeps the answer it had | nothing if it happens once; `oeisbot review check N` by day to try again ([below](#checking-a-review-against-oeisorg)). The same warning every night for one review means its entry's live b-file or its artifact needs looking at |
+| `the reviews' live check failed (...); the night goes on` (a warning) | a fault in the review check as a whole | read the log; the sessions were not affected |
 
 ## Command reference
 
@@ -216,13 +224,17 @@ Prefer `--stop`.
 | `fetch-bfiles` | look up b-files for the easiest candidates whose status is not `present` or `absent` (so earlier errors are retried); updates b-file facts and the stored difficulty | `--limit N` (100 successful lookups; errors do not count), `--all` |
 | `attempts` | recent attempt rows and failure-mode counts | `--limit N` (30), `--failure MODE` |
 | `review list` | all reviews | |
-| `review set ID STATUS` | change a review's status | `STATUS` = `new`, `reviewing`, `submitted`, `rejected`; `--note TEXT` |
+| `review set ID STATUS` | change a review's status. `published` is the checked close ([below](#closing-a-review-whose-terms-are-published)) and needs the [migrated table](#migrating-the-reviews-table-once) | `STATUS` = `new`, `reviewing`, `submitted`, `rejected`, `published`; `--note TEXT`; `--force` (with `published` only: close without the live check saying `live` and without the local mirror having the terms) |
+| `review check ID` | ask oeis.org whether a review's new terms are published and store the answer ([below](#checking-a-review-against-oeisorg)). Two requests. Takes the writers' lock itself. Needs the migrated table | |
 | `snapshot` | store the pool `run` would draw from, with each candidate's effective difficulty, as a snapshot the dashboard's Pick map can compare against later; prints how many candidates it held and whether anything was stored (a pool identical to the newest snapshot adds nothing). Takes about 10 s for PARI, about 30 s more with `--all`. Default budgets | `--all` (also the `run --model` pool) |
 | `daemon` | run sessions back to back, unattended, inside a window of local time; one invocation is one window ([daemon](daemon.md)). Takes the writers' lock itself. **Does nothing (one log line, exit code 2) until a person has run `--arm`** | `--window HH:MM-HH:MM` (22:00-08:00) or `always`, `--no-sync`, `--status` (read only), `--stop` (ask the running one to stop), `--arm` (allow nights to run here: writes `data/daemon/armed`, starts nothing), `--disarm` (take that back; does not stop a running daemon), `--task-xml [FILE]` (write a Task Scheduler definition to `FILE` as UTF-16, or print it; registers nothing) |
-| `dashboard` | read-only web UI; starts building the Pick map's PARI pool in the background so that tab opens quickly. It answers only to `127.0.0.1`, `localhost`, `::1` and the `--host` given; `--host 0.0.0.0` turns that check off and says so ([dashboard](dashboard.md#safety-properties)) | `--host` (127.0.0.1), `--port` (8765) |
+| `dashboard` | the web UI. Every tab reads; since history item 58, Part B (2026-11-25, uncommitted) its "To submit" tab can also mark a review `reviewing`, `submitted` or `rejected`, check it against oeis.org and close it as `published`, which are three writes to that review's row and to nothing else ([below](#submitting-a-result-through-the-to-submit-page)). It submits nothing. It starts building the Pick map's PARI pool in the background so that tab opens quickly. It answers only to `127.0.0.1`, `localhost`, `::1` and the `--host` given; `--host 0.0.0.0` turns that check off and says so, **and then no write is accepted**; a write is accepted only from this machine's own address, so under any `--host` that is not a loopback address the page can read and cannot write ([dashboard](dashboard.md#safety-properties)) | `--host` (127.0.0.1), `--port` (8765) |
 
 `setup`, `sync`, `attempt`, `run`, `recheck`, `fetch-bfiles` and `snapshot` are refused while another of
-them, or the daemon, is running (the writers' lock, above). The rest are never refused.
+them, or the daemon, is running (the writers' lock, above). So is `review check`, which takes the same
+lock inside its own handler (`cli._review_check`) because it contacts oeis.org; `review` as a whole is
+not in `cli.LOCKED`, so `review list` and `review set` go on working while a daemon runs. The rest are
+never refused.
 
 Budget flags on `attempt` and `run`: `--verify-s` (60), `--extend-s` (10800), `--mem-gib` (6),
 `--max-new` (200). Every other limit is a constant in the code:
@@ -344,7 +356,12 @@ If one stays pending, the logged error type says why:
 ## Reviewing a result
 
 A win appears as a new review (`oeisbot review list`, or the dashboard's Review inbox), with its folder
-at `artifacts/<A-number>/attempt-<id>/`. Nothing has been sent anywhere.
+at `artifacts/<A-number>/attempt-<id>/`. Nothing has been sent anywhere. **Since 2026-11-25 there are
+two ways to do the last steps**, and both are valid: by hand at a console, as the checklist below
+describes, or through the dashboard's To submit tab
+([below](#submitting-a-result-through-the-to-submit-page)), which gives the same lines and file, runs
+step 7's look at oeis.org as a stored check, and records steps 1 and 9 with buttons. Either way a
+person reads the program, checks the terms independently and presses OEIS's own Submit.
 
 **There is one waiting** as of 2026-09-28, the first the project has produced: `#1 A385331
 a(25)..a(42) new`, in `artifacts/A385331/attempt-139/` (history items 35, 44 and 49). Reviews #2 and #3
@@ -447,8 +464,13 @@ after: the pool stayed at 3,438). **Since item 58 `select.candidates` does not d
 drawing it could only spend the run and write an artifact folder nobody is shown, and an unattended
 loop would repeat that. The consequences:
 
-- All four statuses now keep a sequence out of the draw, and no command deletes a review row. A
-  sequence that has had a review is drawn again only if someone removes the row by hand.
+- The four statuses `new`, `reviewing`, `submitted` and `rejected` each keep a sequence out of the
+  draw, and no command deletes a review row. Until history item 58's Part B (slice 2, 2026-11-25) those
+  were all the statuses there were, and a sequence that had had a review was drawn again only if
+  someone removed the row by hand. **Since then a fifth status, `published`, lets the sequence back
+  in**: it is for a review whose terms are on oeis.org
+  ([below](#closing-a-review-whose-terms-are-published)). It exists in the code and in a new database;
+  the real database cannot hold it until the [migration](#migrating-the-reviews-table-once) is run.
 - Rejecting a win because the *run* was wrong (not the sequence) therefore gives up the sequence for
   sessions too. A targeted `oeisbot attempt A...` still runs it.
 - For review #1: if A385331's terms are accepted by OEIS, the entry gains them at the next sync and
@@ -473,6 +495,368 @@ dashboard's inbox:
       18 new terms, a(25)..a(42), from A385331 %o (PARI) block 1, attempt #139
       artifacts\A385331\attempt-139
 ```
+
+### Checking a review against oeis.org
+
+`.venv\Scripts\oeisbot review check ID` (history item 58, Part B, slice 2; 2026-11-25, uncommitted)
+asks oeis.org whether the review's new terms are published and stores the answer in the review's three
+live columns. The reference for what is compared is
+[pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck). **It has not been run on the real
+database, which cannot store the answer until the [migration](#migrating-the-reviews-table-once) is
+run.** The daemon makes the same check for every open review once a night
+([daemon](daemon.md#the-nightly-review-check)), and since slice 3 the dashboard's **Check now**
+button makes it too, through the same function and under the same lock
+([below](#submitting-a-result-through-the-to-submit-page)). The one time it has met the real
+oeis.org was through that button, on a scratch copy of the data, on 2026-11-25 at 13:54 local time:
+`still_new` for review #1 (the building session's account; the answer is in the copy only).
+
+- It makes two GET requests (the entry, then its b-file) through the rate-limited `bfile.http_get`,
+  and nothing else leaves the machine. It writes the three live columns of that one row. It never
+  changes a review's status.
+- It takes the writers' lock, so it is refused while a daemon, a session or a sync is running, with
+  the lock's usual message (`` `oeisbot review check` not started: ... is running ... ``).
+- On an answer it prints one line, `review #ID: <state> (<one sentence>)`, then one `  note: ...`
+  line for each of two things it may notice about the live entry (it no longer carries `more`; it is
+  marked `dead`), and exits 0 whatever the state. For review #1 as it stood on 2026-11-25 the code's
+  wording for an unpublished result is `review #1: still_new (none of the 18 new terms a(25)..a(42) is
+  on oeis.org)` (from the format string in `livecheck.classify`; the command was not run for this
+  page). The sentence carries indices and never a term's value.
+
+The four states: `still_new` (none of the new terms is on oeis.org), `partly_live` (some are, and each
+agrees), `live` (all are, and agree), `disagrees` (a term on oeis.org differs from the result's at any
+index, known or new, or the entry's offset is not the one the run used). **`live` means the terms were
+seen on oeis.org, whoever put them there; it never means "accepted".**
+
+What each refusal means (each is one line and exit code 1; nothing is stored, and the answer the review
+already had, if any, stays):
+
+| Message | Meaning |
+|---|---|
+| `review #ID not checked: the reviews table has not been migrated ...` | the database is from before the migration. No request was made |
+| `no review ID` | there is no such row |
+| `` `oeisbot review check` not started: ... `` | another command or the daemon holds the writers' lock |
+| `review #ID not checked: could not open the writers' lock ...` | the lock file itself could not be opened |
+| `review #ID not checked: review #ID's artifact folder was not found under artifacts/` or `... artifact b-file cannot be used: ...` or `... does not end with its new terms a(F)..a(L)` or `... indices are not whole numbers` | the review's own artifact cannot be trusted as the thing to compare (it is read as strictly as the "To submit" card reads it). No request was made |
+| `review #ID not checked: oeis.org could not be read (<ErrorType>: ...)` | a network fault, a timeout, an HTTP error, a connection dropped inside a body |
+| `review #ID not checked: oeis.org has no entry A... (404)`, `oeis.org did not answer with the entry A...`, `the live entry A... has no DATA terms that could be read`, `... has no offset line that could be read` | the first response was not the entry |
+| `review #ID not checked: oeis.org has no b-file for A... (404), though it serves one for every entry`, `oeis.org answered with a page instead of the b-file of A...`, `the live b-file of A... does not end with a line ending: the body was cut off`, ``... has a line that is not `n value` ``, `... gives a(n) twice`, `... holds no terms`, `... ends at a(m), before the entry's own DATA does ...`, `... has a line of more than 10,040 characters`, `... is N bytes, more than is read here` | the second response was not the whole b-file. **This is strict on purpose**: a b-file response that is not one must never be read as "no b-file, so the terms are still new" |
+
+In every one of the last three rows the remedy is to run it again later; a b-file on oeis.org that
+really does hold a malformed line makes that entry uncheckable until it is fixed there
+([known limitations](known-limitations.md#the-stored-live-check)).
+
+### Closing a review whose terms are published
+
+`.venv\Scripts\oeisbot review set ID published` closes a review whose new terms are on oeis.org. It
+is the user's decision, as every close is: the daemon never moves a status, and neither does `review
+check`. A `published` review no longer keeps its sequence out of the draw, and a later win for the
+sequence may open a new review.
+
+Without `--force` it is the **checked close** (`db.publish_review` with `livecheck.mirror_behind`),
+and it is refused unless all of these hold:
+
+1. the review is `new`, `reviewing` or `submitted` (a `rejected` review is reopened by hand first);
+2. its stored live check says `live`, **and said so within the last day** (`db.LIVE_ANSWER_KEEPS`,
+   since slice 3, 2026-11-25: a check that fails stores nothing and leaves the old answer standing,
+   and a review is not closed on an answer of weeks ago; an answer whose time cannot be read, or is
+   dated more than 5 minutes ahead, is refused too). So run `review check ID` first, or close on the
+   day after a night's check;
+3. an attempt started now would not begin from the old known terms. Asked the way an attempt asks
+   (`attempt.offline_known_terms`): if the entry no longer carries `more` in the local table, or is
+   not in it, there is nothing to wait for; if an attempt could not decide its known terms without a
+   download, nothing to wait for either; otherwise the known terms an attempt would read must reach
+   the review's last new term. The reason for the rule: once closed, the sequence can be drawn again,
+   and from the old known terms it would run as long as the first time and find the same terms. So
+   after the terms appear on oeis.org, **the close usually has to wait for the next sync** (the
+   daemon syncs at the start of every night).
+
+On success it prints `review #ID -> published`, the status becomes `published`, and the note gains the
+line `published (was <old status>)`; a `--note TEXT` is added on a further line after it, in the same
+transaction (`db.publish_review(..., note=...)`; until slice 3 the command wrote the note in a second
+one). **The dashboard's "Close as published" button is this same checked close** with the same three
+conditions ([below](#submitting-a-result-through-the-to-submit-page)); it has no `--force`.
+
+What each refusal means (one line, exit code 1, the row unchanged):
+
+| Message | Meaning |
+|---|---|
+| `review #ID not changed: the reviews table has not been migrated ...` | the database is from before the migration; `--force` is refused the same way |
+| `no review ID` | there is no such row |
+| ``review #ID not changed: review #ID is `rejected`; only a new, reviewing or submitted review is closed as published`` | condition 1 (the same for one already `published`) |
+| ``review #ID not changed: review #ID's last live check says `still_new`, not `live`; check again once the terms are on oeis.org`` (or `not checked`, `partly_live`, `disagrees` in place of `still_new`) | condition 2 |
+| ``review #ID not changed: review #ID's `live` answer is more than a day old; check again, then close`` (or `of no readable date`, `dated in the future`) | condition 2, the answer's age |
+| `review #ID not changed: the local mirror does not have a(L) of A... yet (it ends at a(M)); close this review after the next sync` | condition 3 |
+
+Each of the last four ends with a hint in parentheses naming `--force`.
+
+**`--force`** is the hand override: `oeisbot review set ID published --force` writes the status
+through the plain status write (`db.set_review_status`) and skips all three conditions. It is not the
+same write as the checked close in two more ways, both from the code: the line `published (was ...)`
+is not added, and a `--note` given with it **replaces** the note the review had (as `--note` does for
+every other status) instead of being appended. Use it knowing what it skips: the sequence returns to
+the draw with whatever known terms the local mirror has.
+
+To reopen a `published` review, set it to another status (`oeisbot review set ID reviewing`). Closing
+it again adds a second `published (was ...)` line to the note.
+
+### The name on the "To submit" card
+
+The dashboard's "To submit" card (history item 58, Part B; the page that shows it was built on
+2026-11-25, [below](#submitting-a-result-through-the-to-submit-page); its contents are described in
+[dashboard](dashboard.md#the-to-submit-card-item-58-part-b-slice-1)) writes the submitter's name into
+the `%E` and `%H` lines. **The name is the first line of `data/oeis_name.txt`**, and setting it is the
+user's step:
+
+- Write one line: your name exactly as OEIS shows it, for example `Jane Q. Example`. Save the file as
+  UTF-8. A file saved as UTF-16 with its byte-order mark is read too (tested with Python's `utf-16`
+  encoding, which writes one), and a UTF-8 byte-order mark is dropped.
+- Allowed: letters, digits, spaces and `. , ' ’ - ( )`, starting with a letter or digit, at most 80
+  characters. Not allowed: an underscore, an angle bracket, a tab. Only the first line is used.
+- The file is read on every request, so no restart is needed after editing it.
+- Without the file the lines carry `Your Name` and the card says the name is a placeholder
+  (`name_is_placeholder`). With a file that holds nothing usable they carry the placeholder too, and
+  `name_problem` says why.
+- The file is local state, like everything under `data/`: never committed, and safe to delete (the
+  card goes back to the placeholder). It does not exist on this machine on 2026-11-25
+  (`ls data/oeis_name.txt`); the user has no OEIS account name yet.
+- **What the page does without a name**: the DATA line, the two downloads and the two links are
+  offered once both boxes are ticked, and the two signed lines (Extensions, and the link line for the
+  b-file) stay locked, with the reason `No OEIS name is set (data/oeis_name.txt), so the two signed
+  lines are not offered` (`submit.gate`; the page never offers a line that says `Your Name`).
+
+### Submitting a result through the "To submit" page
+
+History item 58, Part B, slices 3 and 4 (2026-11-25, built, reviewed, uncommitted). The dashboard's
+**To submit** tab (`http://127.0.0.1:8765/#submit`) shows one card for each review at `new` or
+`reviewing` whose terms the stored check has not seen on oeis.org, and under them the reviews marked
+`submitted` and not yet closed. **The page submits nothing and sends nothing to oeis.org.** It gives
+you the lines and the file, and two ordinary links that open oeis.org in new tabs; you paste, upload
+and press OEIS's own Submit. The hand steps of [Reviewing a result](#reviewing-a-result) remain valid
+and are the same work: the page is a second way to do steps 7, 8 and 9, and for review #1 the
+material in `data/review1/SUBMISSION.md` is still correct. What follows was read from
+`dashboard/src/submitview.tsx`, `dashboard/src/submit.ts` and `oeisbot/dashboard/app.py` on
+2026-11-25; what was and was not seen in a browser is listed in
+[dashboard](dashboard.md#seen-in-a-browser-and-not-seen).
+
+**On this machine today (2026-11-25) the page is only partly usable**, for two reasons that are both
+the user's to remove: the `reviews` table is not migrated (so the tab shows a notice, **Check now** is
+disabled on every card, and nothing can be closed as published), and there is no
+`data/oeis_name.txt` (so the two signed lines stay locked). Review #1 is still `new`.
+
+The steps, in order:
+
+1. **Set your OEIS name**, once: the first line of `data/oeis_name.txt`
+   ([above](#the-name-on-the-to-submit-card)). No restart is needed.
+2. **Migrate the `reviews` table**, once, by day, with no daemon running
+   ([below](#migrating-the-reviews-table-once)). Until then the page still shows each card, and a
+   card is not held back for want of a check, because none can be stored; open the entry on oeis.org
+   yourself before submitting anything from such a card.
+3. **Open the To submit tab and press Check now** on the card. The server makes two GET requests to
+   oeis.org (the entry, then its b-file) and stores the answer on the review. On a migrated database
+   a card is blocked until an answer of `still_new` has been stored within the last day, so this is
+   the first thing to do each day you use the page; the daemon's nightly pass stores the same answer
+   at the start of each window. A fresh `still_new` reads `Not on oeis.org as of the last check
+   (checked ...). A draft waiting in someone else's queue would not show.`
+4. **Read the card from the top.** Its order is: the status, the A-number (a link to the entry), the
+   name and the review's number; how many new terms and their range, where the program came from, the
+   attempt, and why the run stopped; the review's note; then **what blocks the card** (each line
+   begins `Blocked:`), then **the flags**, which are what should make you hesitate and never disable
+   anything; then the line about oeis.org with **Check now**; then the program, opened, under the
+   words "read it until you can say why it computes this sequence"; then the new terms, closed.
+5. **Tick the two boxes yourself**: "I have read and understand the program", and "An independent
+   check of the new terms was done, by this method:" with the method typed in the field beside it.
+   The method must hold at least one letter or digit. The page never ticks a box, stores the ticks
+   nowhere, forgets them on a reload, and clears them if the program, a line or a download changes
+   while the page is open (it then says `What this card offers changed, so the two boxes were
+   cleared: read it again.`). When both are ticked for the first time on a `new` review the page
+   marks it `reviewing`.
+6. **Copy the lines.** With both boxes ticked, nothing blocking and a card that refreshed, **Copy**
+   is enabled beside DATA; beside Extensions and the link line it is enabled once a name is set.
+   Each line is shown whether or not it may be copied. There is no Copy button for the program. The
+   sentence under DATA says which of its four states it is in, and the one under the link line says
+   whether uploading the b-file is optional or replaces a file the entry already has.
+7. **Download the b-file**, with CRLF or LF line endings. Both end with the blank line OEIS requires.
+   Which ending the upload form wants is not settled (published b-files use LF; the files this
+   project writes on Windows are CRLF): if one is refused, use the other. The link carries the
+   SHA-256 the card gave, and the server answers 409 instead of a file if the folder has changed
+   since.
+8. **Open oeis.org**: "Open the entry's edit page" and "Open the b-file page", two links in new tabs.
+   Paste the lines and upload the file there, following OEIS's own instructions, and **press OEIS's
+   own Submit**. Nothing on this page does that for you.
+9. **Mark submitted**, after you have submitted on oeis.org. The button needs the two boxes and an
+   open review, and is deliberately not held back by a block: it records what you did, and a card
+   whose check went stale in the meantime must not stop that from being written down. The review's
+   note gains `independent check: <your method>` and, on a second line, whatever you typed in the
+   Note field. The card moves to **Submitted, not yet closed**. The sequence stays out of every draw.
+10. **Later: Check now again, then Close as published.** When a check has seen every new term on
+    oeis.org (`All of these terms are on oeis.org already`), the card offers **Close as published**.
+    The server closes the review only if that answer is less than a day old and an attempt started
+    now would read the new terms as known terms, which usually means after the next sync (the daemon
+    syncs at the start of each night); otherwise it says which condition failed. A `published` review
+    no longer keeps its sequence out of the draw. `live` means the terms were seen on oeis.org, never
+    that an editor accepted yours.
+
+**Reject** is at the far end of the same row, apart from Mark submitted. It needs a note that says
+why, and it is pressed twice: `Reject…`, then `Really reject: this is not a result`, with `Keep it`
+beside it to step back. A rejection keeps the sequence out of every draw and refuses every later
+review for it, and it cannot be undone from the page: reopening any review is done at a console,
+with `oeisbot review set ID STATUS`.
+
+**What the page cannot do, by design**: move a review backwards or reopen one, mark a second review of
+one sequence `submitted`, close a review as published on an old or absent `live` answer, force a
+close (`oeisbot review set ID published --force` is a console command), or change anything but the
+one review's status, note and stored check.
+
+**What each refusal on the page means.** A refused write is shown in red under the line about
+oeis.org, as the server's own sentence:
+
+| What the page says | Meaning, and what to do |
+|---|---|
+| `The daemon is running and holds the writers' lock: it checks every open review once a night, so this one will be checked tonight.` | Check now while a night is running. Nothing was asked of oeis.org. Wait for the morning, or check after the window. (On an unmigrated database the page says the migration sentence instead, because there the daemon checks nothing.) |
+| `Another command (<name>) is running and holds the writers' lock: try again when it has finished.` | a `sync`, `run`, `attempt` or another locked command is running |
+| ``the reviews table has not been migrated for the live check and the `published` status: run `python scripts/migrate_reviews_partB.py` once (see docs/operations.md)`` | Check now or Close as published on the unmigrated database. Marking a review `reviewing`, `submitted` or `rejected` works without the migration |
+| `oeis.org could not be read (...)`, and the other sentences of [the check's refusals](#checking-a-review-against-oeisorg) | the check got no answer it could trust (502). Nothing was stored and the older answer stands. Try again later |
+| ``review #N is `rejected`; only a new, reviewing or submitted review is checked`` | Check now on a closed review. oeis.org is not asked on its account |
+| ``review #N is `submitted`; it is moved to `rejected` only from `new` or `reviewing`; at a console, `oeisbot review set N STATUS [--note ...]` moves a review anywhere`` (and the like) | the page moves a review forward only: `new` to `reviewing`, and `new` or `reviewing` to `submitted` or `rejected`. Usually the review was changed elsewhere since the card loaded. The console command does the rest |
+| `A... already has a submitted review (#M); not marking twice` | a second review of the same sequence cannot be marked `submitted` |
+| `a rejection needs a note saying why` | the Note field was empty or held only spaces |
+| `a note is plain text; it holds U+202E` (or other code points) | the note holds a control, format or private-use character (an escape, a NUL, a zero-width or right-to-left mark). Line breaks and tabs are fine. Retype the note |
+| ``review #N's last live check says `still_new`, not `live`; check again once the terms are on oeis.org`` | Close as published before a check has seen the terms |
+| ``review #N's `live` answer is more than a day old; check again, then close`` | the stored answer is too old to close on. Press Check now, then close |
+| `the local mirror does not have a(L) of A... yet (it ends at a(M)); close this review after the next sync` | the terms are on oeis.org and not yet in the local mirror. Close after the next sync |
+| `the database is busy (...); try again` | another writer had the database at that moment (the daemon recording a run). Press again |
+| `no database at ...`, `the database could not be used (...)`, `the writers' lock ... could not be opened (...)` | the database file is missing, empty or not a database, or the lock file cannot be opened (503). Nothing was written |
+| `writes are accepted from this machine only`, `this server was started on a wildcard host and accepts no writes` | the page was opened from another machine or the server was started with a wildcard `--host`. Open it on the machine itself, at `http://127.0.0.1:8765` |
+| `writes are accepted from the dashboard's own page only` | the browser did not say the request came from this page: a browser too old to send `Sec-Fetch-Site`, or the page served over plain http from an address that is not loopback. Use a current browser on the machine itself |
+| `The server could not be reached (...)` | the dashboard process is not running |
+| `This card could not be refreshed: ...` (in the list of reasons, and as a `Blocked:` line) | the card's last request failed. What is shown is the last answer that arrived, and nothing is enabled from it until a refresh succeeds |
+| `Review #N could not be drawn from what the server sent. Nothing is offered for it here.` | the card's data had a shape the page does not expect. The rest of the dashboard still works; restart the server if it is older than the page |
+
+**Why writes need loopback.** The server has no password. A write is accepted only when four things
+hold together: the host check is on, the request comes from `127.0.0.1` or `::1`, the browser states
+that the dashboard's own page made it, and the body is JSON of a declared small size
+([dashboard](dashboard.md#safety-properties)). So `--host 0.0.0.0` leaves a server that reads and
+never writes (tested). `--host <a LAN address>` does the same in practice by slice 3's security
+reviewer's account, which was not tried: a request to that address does not arrive from a loopback
+address, and the reviewer adds that browsers send no `Sec-Fetch-Site` to a plain-http origin that is
+not loopback. Reading from another machine is as before. To use the page's buttons, run the server on the default host and use a browser on the
+same machine.
+
+**After an update of the code**: restart the server (Ctrl+C in its terminal, then
+`.venv\Scripts\oeisbot dashboard`), because a running server keeps the Python it loaded at start; and
+run `npm run build` in `dashboard/` for a change to the page, which needs no restart. **A hard
+reload is no longer needed after a rebuild**: until 2026-11-25 a browser kept the old page file and
+went on showing the page from before the build (the new tab appeared only on a hard reload); the
+page file is now served with `Cache-Control: no-cache`, so the browser asks each time whether it
+has changed (`app.spa`; the header is in the code, and that a plain reload now picks up a rebuild
+was not tried in a browser after the change).
+
+**For a coding agent**: the buttons on the real dashboard (port 8765) are the user's. An agent never
+clicks a write there and never posts to the three endpoints, as it never runs `oeisbot review set`
+unasked. A browser pass that needs a write uses a scratch copy of the data on another port with its
+own `OEISBOT_HOME` ([development](development.md#changing-the-dashboard)).
+
+## Migrating the reviews table (once)
+
+**State on 2026-11-25: not done. The real database is unmigrated, and this is the user's step: an
+agent never runs it on the real database.** Until it is done everything that worked before works as
+before, and the new things say so instead of working: the nightly live check is skipped with one
+warning, and `oeisbot review check` and `oeisbot review set ID published` are refused (the full table
+is in [data and schema](data-and-schema.md#the-one-time-migration-scriptsmigrate_reviews_partbpy),
+with what the script does and checks). It is needed once per database made before 2026-11-25; a
+database created by today's code needs none.
+
+The steps, in order. Run them from `C:\gtest\OEISBot\OEISBot`, by day.
+
+1. **Make sure no daemon is running.**
+
+   ```
+   .venv\Scripts\oeisbot daemon --status
+   ```
+
+   It must say `daemon is not running`. Between 22:00 and 08:00 the scheduled task's daemon may be
+   running: wait until it has finished, or stop it (`oeisbot daemon --stop`, then `--status` again
+   until it says not running). No `oeisbot run`, `attempt` or `sync` may be running either. The script
+   takes the writers' lock itself and refuses if anything holds it, so this step is a courtesy to
+   yourself, not the only protection. Leave time before 22:00: a daemon that starts while the script
+   holds the lock waits for it.
+
+2. **Optionally, try it on a copy first.** Copy `data\oeisbot.sqlite3` to a folder of its own outside
+   `data\` and name the copy with `--db`:
+
+   ```
+   .venv\Scripts\python scripts\migrate_reviews_partB.py --db C:\some\folder\oeisbot.sqlite3
+   ```
+
+   The backup of a copy is written beside the copy (`oeisbot-before-partB.sqlite3` in that folder),
+   and the real database is not opened. The session that built the script did this twice on
+   2026-11-25 and reported 3 rows kept, 3 columns added and `schema_version` 2 to 3
+   ([data and schema](data-and-schema.md#the-one-time-migration-scriptsmigrate_reviews_partbpy)).
+
+3. **Run it on the real database.**
+
+   ```
+   .venv\Scripts\python scripts\migrate_reviews_partB.py
+   ```
+
+4. **What a good run prints** (the two `log(...)` calls in the script; exit code 0):
+
+   ```
+   backup written and checked: C:\gtest\OEISBot\OEISBot\data\oeisbot-before-partB.sqlite3 (<size> bytes)
+   C:\gtest\OEISBot\OEISBot\data\oeisbot.sqlite3: reviews migrated (3 rows kept, 3 columns added, status `published` allowed, schema_version 3)
+   ```
+
+   The paths are printed as `config.DB_PATH` holds them, and the size is the backup's own (a
+   `VACUUM INTO` copy need not be the same size as the 7,008,256-byte original). A second run prints
+   `...: the reviews table is already migrated; nothing was changed`, exits 0 and writes no backup.
+
+5. **What a refusal looks like.** One line that starts `not migrated:`, and exit code 1. **The
+   database is then as it was**: either nothing had been changed yet, or the one transaction was
+   rolled back. A backup that the refused run had written is removed again by the script, so it does
+   not stand in the way of the next run. The messages, from the script:
+
+   | Message after `not migrated:` | Meaning, and what to do |
+   |---|---|
+   | `` `oeisbot migrate` not started: `oeisbot daemon` (pid ...) is running, ... `` | something holds the writers' lock. Wait for it or stop it, then run again |
+   | `... is not a database file` | the path is wrong |
+   | `the reviews table has the columns [...], not the ten this migration expects` | the table is neither the old one nor the new one. Stop and look; do not force anything |
+   | `a table named reviews_old exists: ...` | a trace of an interrupted rebuild made outside a transaction (this script works inside one). Stop and look |
+   | `the database has objects this migration would break or lose (...); nothing was changed` | a view or trigger exists, or `reviews` has an index that is not its own. None exists today |
+   | `...oeisbot-before-partB.sqlite3 already exists; move it away first ...` | the backup is never overwritten. If an earlier run was killed, that file is its backup and the database is unchanged: move the file away and run again |
+   | `the database does not pass PRAGMA integrity_check as it is; nothing was changed` | the database was damaged before this script. Stop |
+   | `rolled back, the database is as it was (OperationalError: database is locked)` | another connection held SQLite's write lock for more than 5 seconds (a `review set` in the middle of its write, say). Run again |
+   | `rolled back, the database is as it was: <what did not hold>` | one of the checks before the commit failed, or the backup was not a faithful copy, or the database changed between the backup and the transaction. Nothing was committed. Report the message before trying again |
+   | `not migrated, the database is as it was (<an OSError>)` | a file could not be opened or written |
+
+6. **Check afterwards.**
+
+   ```
+   .venv\Scripts\oeisbot review list
+   .venv\Scripts\oeisbot review check 1
+   ```
+
+   `review list` shows the same three reviews as before. `review check 1` is the first use of what
+   the migration allows: it makes two requests to oeis.org and stores the answer
+   ([above](#checking-a-review-against-oeisorg)). Before the migration it answers `review #1 not
+   checked: the reviews table has not been migrated ...`; after it, a line such as `review #1:
+   still_new (...)`. From the next night on, the daemon's log carries a line `daemon: review #1:
+   <state> (...)` where it would otherwise carry the warning that the live check is skipped. The
+   dashboard server must be restarted before `/api/reviews` reports `"migrated": true` or any live
+   field, if it was started before this code (the one running on 2026-11-25 was); that is the user's
+   process.
+
+7. **Going back, if it is ever wanted. This is the user's call, and it has not been needed.** The
+   migrated table holds every row and every old column's value the old one held (the script checks
+   that before it commits). To go back all the same: stop everything that has the database open (no daemon, by
+   `oeisbot daemon --status`; no `oeisbot` command; the dashboard server stopped), check that
+   `data\oeisbot.sqlite3-wal` is absent or 0 bytes (a non-empty one means something still has the
+   database open, or wrote and was killed: do not copy over it), then copy
+   `data\oeisbot-before-partB.sqlite3` over `data\oeisbot.sqlite3`. **Everything written after the
+   migration is lost by that**: every attempt, session and snapshot of each night since, and every
+   review change. The backup is a copy of one moment and grows older with every night the daemon
+   runs. Keep the backup until you are sure you will not want it; nothing deletes it, and it does not
+   stop a later run of the script (a migrated database is recognised before the backup is looked
+   for).
 
 ## Troubleshooting
 
@@ -511,6 +895,25 @@ their own certificate bundles then fail, while tools using the Windows certifica
 
 - **"dashboard not built"**: run `npm install` and `npm run build` in `dashboard/`.
 - **503 from the API**: the database does not exist yet; run `oeisbot setup` and `oeisbot sync`.
+- **`/api/reviews/1/submission` or `/api/reviews/1/bfile` answers 404 for a review that
+  exists** (every path no route claims is a 404): the server was started before the code that has them. A running server keeps the Python
+  modules it loaded at start (only the built page and its assets are looked for at each request), so
+  **it must be restarted to serve a new endpoint**: stop it with Ctrl+C in its terminal and run
+  `.venv\Scripts\oeisbot dashboard` again. The server on this machine had been started on 2026-11-25
+  before item 58's Part B, slice 1 was built, and was restarted later that day (next sentence but
+  one); an agent does not stop or start it unasked. A review that does not exist also answers
+  404, with the detail `no such review`. **Later on 2026-11-25 the building session of Part B's
+  slices 3 and 4 restarted the server on 127.0.0.1:8765 from the final code**, so it serves the card,
+  the three writes and the To submit tab; by that session's account it runs as that session's
+  background process and stops when the session ends, after which `.venv\Scripts\oeisbot dashboard`
+  starts it again (not checked for this page, which may not contact the server).
+- **A button on the To submit tab is refused**: the table of refusals is under
+  [Submitting a result through the "To submit" page](#submitting-a-result-through-the-to-submit-page).
+  A POST that answers 405 means the server is older than the page (it has no such route, and the
+  page route takes GET only): restart it.
+- **The page looks as it did before `npm run build`**: reload. Since 2026-11-25 the page file is
+  served `Cache-Control: no-cache`; before that a browser could keep it and a hard reload
+  (Ctrl+Shift+R) was needed.
 - **The Pick map says "The PARI pool could not be built: ..."** The reason after the colon is the
   exception's type and message. The full traceback is in the terminal that runs `oeisbot dashboard`
   (logger `oeisbot.dashboard`). Nothing is cached for a failure, so **Try again** asks for a fresh build.

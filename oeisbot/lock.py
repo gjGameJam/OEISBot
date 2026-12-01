@@ -11,8 +11,10 @@ unattended loop ends that, and three things break when two such processes overla
   and `oeisbot setup` rewrites the runtimes and grants under a sandbox that is using them.
 
 So the daemon **and** the commands in `cli.LOCKED` take this lock, and whichever comes second is refused
-with a message naming the first. Reading commands (`queue`, `pick`, `attempts`, `stats`, `review`, the
-dashboard) do not: SQLite in WAL mode already serves them.
+with a message naming the first. Reading commands (`queue`, `pick`, `attempts`, `stats`, `review list`, the
+dashboard's GETs) do not: SQLite in WAL mode already serves them. Nor do `review set` and the dashboard's
+status and publish writes, which make no request and run no program. `review check` and the dashboard's
+"Check now" do make requests, and take this lock for as long as they make them.
 
 The lock is an operating-system lock on `data/writer.lock`, held for as long as the file is open. That is
 the point of using one: a process that is killed, however it is killed, releases it, so there is no stale
@@ -136,8 +138,9 @@ def read_owner() -> dict | None:
 
 def held() -> bool:
     """Whether some process holds the writers' lock right now. Asks the lock, never the description:
-    takes it for an instant when it is free and gives it straight back. Creates nothing -- the dashboard
-    calls this, and the dashboard only reads -- so no lock file means nobody has ever held it.
+    takes it for an instant when it is free and gives it straight back. Creates nothing -- the dashboard's
+    status line calls this on every poll, and a poll must not write -- so no lock file means nobody has
+    ever held it.
 
     A probe can meet another probe (two browser tabs, two dashboards) in that instant, so "held" is
     believed only after `PROBE_TRIES` looks a few milliseconds apart; a real holder is there every time."""

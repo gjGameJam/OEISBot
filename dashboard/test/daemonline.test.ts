@@ -22,6 +22,18 @@ test("between picks it says what it is doing instead of a sequence", () => {
   assert.equal(daemonLine(running({ state: "sync", a_number: null }), NOW).text, "Daemon syncing the mirror · window closes 08:00");
 });
 
+test("the reviews' live check has words of its own, running and when its process ended in it", () => {
+  // item 58, Part B: the state is `reviews`, and the bare word read "Daemon reviews" and "it was reviews when ..."
+  assert.equal(daemonLine(running({ state: "reviews", a_number: null, detail: null }), NOW).text,
+               "Daemon checking reviews against oeis.org · window closes 08:00");
+  const dead = { running: false, armed: true, other_command: null,
+                 heartbeat: { state: "reviews", warnings: [], window: "22:00-08:00" } };
+  assert.equal(daemonLine(dead, NOW).text,
+               "Daemon is not running, and its last run did not finish (it was checking reviews against oeis.org when its process ended)");
+  assert.equal(daemonLine({ ...dead, heartbeat: { ...dead.heartbeat, state: "sync" } }, NOW).text,
+               "Daemon is not running, and its last run did not finish (it was syncing the mirror when its process ended)");
+});
+
 test("a window with no closing time is named, not given a time", () => {
   assert.equal(daemonLine(running({ window: "always", window_ends: null }), NOW).text,
     "Daemon running A000045 at tier base · window always · started 3 min ago");

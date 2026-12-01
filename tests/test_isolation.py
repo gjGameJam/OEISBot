@@ -64,5 +64,10 @@ def test_the_daemons_own_files_are_not_the_real_ones():
     assert config.DATA not in daemon.stop_path().parents
     assert daemon.daemon_dir().parent == lock.directory()
     assert daemon.heartbeat_path().parent == daemon.daemon_dir()
+    # The real file may be there (the user's own `--stop` left one on 2026-11-25, and this assertion said
+    # "does not exist" until then): what a test must not do is create or change it.
+    real = config.DATA / "daemon" / "stop"
+    before = real.stat().st_mtime_ns if real.exists() else None
     daemon.request_stop()
-    assert daemon.stop_path().exists() and not (config.DATA / "daemon" / "stop").exists()
+    assert daemon.stop_path().exists() and daemon.stop_path() != real
+    assert (real.stat().st_mtime_ns if real.exists() else None) == before

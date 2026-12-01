@@ -1,35 +1,48 @@
-"""Dashboard API (build step 8). Read-only over the SQLite database: every request opens a
-mode=ro connection, and nothing here writes. Review status changes go through the CLI
-(`oeisbot review set ...`) so the harness remains the only writer.
+"""Dashboard API (build step 8). Every GET reads only: it opens a mode=ro connection and writes nothing.
+
+Since item 58, Part B there are three requests that write, all POSTs under `/api/reviews/{id}/`, and
+they write a review and nothing else: `status` and `publish` change its status, note and `updated_at`;
+`check` stores the answer of a live check in its three live columns. They are at the end of the reviews
+section with their rules, and `write_refusal` is what every one of them must pass first. Nothing in this
+module submits anything to oeis.org; the only requests it can cause are the live check's two GETs.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
 import os
 import re
+import sqlite3
 import statistics
 import threading
 import time
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from .. import config, db, pickmap, select
+from pydantic import BaseModel, ConfigDict, Field
+
+from .. import config, db, livecheck, lock, pickmap, select, submission
 
 _log = logging.getLogger("oeisbot.dashboard")
 STATIC = Path(__file__).parent / "static"
 TEXT_SUFFIXES = {".md", ".txt", ".csv", ".json", ".gp", ".py"}
 SQLITE_MAX_INT = 2 ** 63 - 1
 
-app = FastAPI(title="OEISBot dashboard", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+# No interactive docs page since item 58, Part B gave the API three writes: Swagger UI is served from this
+# origin and loads its script from a CDN, so that script would be "the dashboard's own page" to every
+# check below. The machine-readable description stays.
+app = FastAPI(title="OEISBot dashboard", docs_url=None, openapi_url="/api/openapi.json", redoc_url=None)
 
 # The names a request may address this server by. The server has no authentication and binds to loopback, but a
 # page on another site can still reach it from the user's own browser by pointing a host name it controls at
@@ -38,6 +51,17 @@ app = FastAPI(title="OEISBot dashboard", docs_url="/api/docs", openapi_url="/api
 # off, which is what a wildcard bind does, with a printed warning. Starlette's own TrustedHostMiddleware is not
 # used: it cuts `[::1]:8765` at the first colon, compares case-sensitively, and is fixed at the first request.
 ALLOWED_HOSTS: set[str] | None = {"127.0.0.1", "localhost", "::1"}
+# The addresses a write may come from: this machine's own. A request that changes a review is refused from
+# anywhere else whatever name it used, and is refused outright while ALLOWED_HOSTS is None (a wildcard
+# `--host`), because then the name check that stops DNS rebinding is off.
+WRITE_CLIENTS: set[str] = {"127.0.0.1", "::1"}
+MAX_NOTE_CHARS = 2000
+MAX_WRITE_BYTES = 16 * 1024         # a write's whole body: a status, a note of at most MAX_NOTE_CHARS characters
+# What the page may do to a review's status, and from where. It moves a review forward and never back:
+# reopening one, and above all a `rejected` one (which lifts the refusal of every later review for the
+# sequence), is done at a console with `oeisbot review set`. `published` has its own endpoint and rule.
+PAGE_MOVES: dict[str, tuple[str, ...]] = {"reviewing": ("new",), "submitted": ("new", "reviewing"),
+                                          "rejected": ("new", "reviewing")}
 
 
 _HOST = re.compile(r"(?:\[([0-9a-f:.]+)\]|([^:\[\]@/\s]+))(?::\d*)?")
@@ -62,8 +86,11 @@ async def guard(request: Request, call_next):
     port of this machine (`same-site`), could otherwise make this process build a pool or serialize the whole
     queue. A client that is not a browser sends no such header and is not affected."""
     allowed = ALLOWED_HOSTS
+    refused = write_refusal(request) if request.method not in ("GET", "HEAD") else None
     if allowed is not None and host_name(request.headers.get("host", "")) not in allowed:
         response = JSONResponse({"detail": "this server does not answer to that host name"}, status_code=400)
+    elif refused is not None:
+        response = JSONResponse({"detail": refused[1]}, status_code=refused[0])
     elif (request.url.path.lower().startswith("/api")
           and request.headers.get("sec-fetch-site", "same-origin").strip().lower() not in ("same-origin", "none")):
         response = JSONResponse({"detail": "requests from other pages are refused"}, status_code=403)
@@ -74,6 +101,46 @@ async def guard(request: Request, call_next):
 
 
 NOSNIFF = ("X-Content-Type-Options", "nosniff")
+
+
+def write_refusal(request: Request) -> tuple[int, str] | None:
+    """Why a request that is not a GET is refused before it reaches any endpoint, or None. Every one of
+    these must hold for a write, and each closes a different door:
+
+    * the host check is on (never under a wildcard `--host`): without it a page on another site can
+      reach this server under a name of its own (DNS rebinding) and be "same-origin" to itself;
+    * the request comes from this machine;
+    * the browser says the dashboard's own page made it: `Sec-Fetch-Site: same-origin`, and PRESENT.
+      A GET tolerates its absence, for curl; a write does not, so a script or a form on another page
+      that sends no such header changes nothing;
+    * the body is declared JSON: a form on another site cannot send that content type without a
+      preflight this server never answers.
+
+    Checked here, in the middleware, so that no endpoint can forget one and so that the refusal comes
+    before the body is read."""
+    if ALLOWED_HOSTS is None:
+        return 403, "this server was started on a wildcard host and accepts no writes"
+    if (request.client.host if request.client else "") not in WRITE_CLIENTS:
+        return 403, "writes are accepted from this machine only"
+    if request.headers.get("sec-fetch-site", "").strip().lower() != "same-origin":
+        return 403, "writes are accepted from the dashboard's own page only"
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return 415, "a write must be sent as application/json"
+    length = request.headers.get("content-length", "")
+    if not length.isascii() or not length.isdigit():
+        return 411, "a write must say how long its body is"
+    if int(length) > MAX_WRITE_BYTES:
+        return 413, f"a write's body is at most {MAX_WRITE_BYTES} bytes"
+    return None
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request: Request, exc: RequestValidationError):
+    """A body or a parameter that is not what the route takes: 422 with where and why, and without the
+    value itself. FastAPI's own answer echoes the input back (megabytes of it, when megabytes were sent)
+    and cannot be written at all when the input is a NaN or a lone surrogate, which was a 500."""
+    said = [{"loc": [str(part) for part in e.get("loc", ())], "msg": str(e.get("msg", ""))} for e in exc.errors()]
+    return JSONResponse({"detail": said}, status_code=422, headers={"Cache-Control": "no-store", NOSNIFF[0]: NOSNIFF[1]})
 
 
 @app.exception_handler(Exception)
@@ -472,12 +539,19 @@ def attempts(failure_mode: str | None = None, outcome: str | None = None, strate
 
 
 def _artifact_dir(path: str | None) -> Path | None:
-    if not path:
+    """The folder a review names, if it is a folder under `artifacts/`; None for anything else, a path
+    that cannot be a path included (a NUL, a stream name, 40,000 characters: each was a 500 until
+    2026-11-25). A path starting with two slashes is refused before it is resolved: resolving a UNC
+    path asks the named server."""
+    if not isinstance(path, str) or not path or len(path) > 1024 or path.replace("\\", "/").startswith("//"):
         return None
-    p = Path(path)
-    p = (p if p.is_absolute() else config.ROOT / p).resolve()
-    root = config.ARTIFACTS.resolve()
-    if not p.is_relative_to(root) or not p.is_dir():
+    try:
+        p = Path(path)
+        p = (p if p.is_absolute() else config.ROOT / p).resolve()
+        root = config.ARTIFACTS.resolve()
+        if not p.is_relative_to(root) or not p.is_dir():
+            return None
+    except (OSError, ValueError):
         return None
     return p
 
@@ -486,9 +560,13 @@ def _artifact_dir(path: str | None) -> Path | None:
 def reviews():
     conn = ro()
     try:
-        data = rows(conn.execute("""
+        # the live-check columns exist only once the reviews table has been migrated (item 58, Part B);
+        # until then the three fields are sent as nulls, so the page needs one shape, not two
+        live = ("r.live_checked_at, r.live_state, r.live_last_index" if db.reviews_migrated(conn)
+                else "NULL AS live_checked_at, NULL AS live_state, NULL AS live_last_index")
+        data = rows(conn.execute(f"""
             SELECT r.id, r.a_number, r.attempt_id, r.artifact_path, r.first_new_index, r.last_new_index, r.status,
-                   r.note, r.created_at, r.updated_at, a.strategy, a.program_origin, a.new_terms, a.runtime_s,
+                   r.note, r.created_at, r.updated_at, {live}, a.strategy, a.program_origin, a.new_terms, a.runtime_s,
                    a.known_terms, a.known_source, a.extra, s.name
             FROM reviews r JOIN attempts a ON a.id = r.attempt_id LEFT JOIN sequences s ON s.a_number = r.a_number
             ORDER BY CASE r.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END, r.id DESC"""))
@@ -501,7 +579,7 @@ def reviews():
         r["weak_verification"] = bool(extra.get("weak_verification"))
         r["rewrites"] = extra.get("rewrites") or []
         r["below_bound"] = extra.get("below_published_bound")      # {"bound", "quote", "indices"} or None
-    return {"rows": data}
+    return {"rows": data, "migrated": live.startswith("r.")}
 
 
 @app.get("/api/reviews/{review_id}/files/{name}", response_class=PlainTextResponse)
@@ -518,6 +596,197 @@ def review_file(name: str, review_id: int = PathParam(ge=1, le=SQLITE_MAX_INT)):
     if name not in allowed:
         raise HTTPException(404, "no such file")
     return allowed[name].read_text(encoding="utf-8", errors="replace")
+
+
+def _submission_rows(review_id: int) -> tuple[dict, dict, dict | None, Path | None]:
+    """The review, its attempt, the entry's row (or None) and the artifact folder (or None), read-only."""
+    conn = ro()
+    try:
+        review = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        if review is None:
+            raise HTTPException(404, "no such review")
+        attempt = conn.execute("SELECT * FROM attempts WHERE id = ?", (review["attempt_id"],)).fetchone()
+        sequence = conn.execute("SELECT * FROM sequences WHERE a_number = ?", (review["a_number"],)).fetchone()
+    finally:
+        conn.close()
+    return (dict(review), dict(attempt) if attempt else {}, dict(sequence) if sequence else None,
+            _artifact_dir(review["artifact_path"]))
+
+
+@app.get("/api/reviews/{review_id}/submission")
+def review_submission(review_id: int = PathParam(ge=1, le=SQLITE_MAX_INT)):
+    """What the "To submit" card shows for one review (oeisbot.submission). Reads only: the lines are
+    for a person to paste into oeis.org's own forms, and nothing here contacts oeis.org."""
+    review, attempt, sequence, folder = _submission_rows(review_id)
+    name, name_problem = submission.read_name()
+    card = submission.build(review, attempt, sequence, folder, today=datetime.now().date(),
+                            name=name, name_problem=name_problem, now=datetime.now(timezone.utc))
+    return JSONResponse(card, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/reviews/{review_id}/bfile")
+def review_bfile(review_id: int = PathParam(ge=1, le=SQLITE_MAX_INT), eol: str = Query("crlf", pattern="^(crlf|lf)$"),
+                 expect: str | None = Query(None, pattern="^[0-9a-f]{64}$")):
+    """The b-file to upload, under the name OEIS requires, ending with the blank line it requires. Bytes,
+    with the line ending asked for. Refused (409) while anything blocks the card, and when `expect`, the
+    SHA-256 the card gave for this download, is not what the folder now gives. Never cached: a copy from
+    before the artifact changed must not be what gets uploaded."""
+    review, attempt, sequence, folder = _submission_rows(review_id)
+    try:
+        body = submission.download(review, attempt, sequence, folder, eol, expect, now=datetime.now(timezone.utc))
+    except submission.NotSubmittable as e:
+        raise HTTPException(409, f"not offered for download: {e}", headers={"Cache-Control": "no-store"}) from None
+    name = f"b{review['a_number'][1:]}.txt"      # an A-number: `download` refuses anything else
+    return Response(body, media_type="text/plain; charset=us-ascii",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+# ---------------------------------------------------------------- the three writes (item 58, Part B, slice 3)
+#
+# Everything above reads. These three change a review, and only a review: its status, its note and
+# `updated_at` (through `db.set_review_status` and `db.publish_review`), and its three live-check columns
+# (through `db.set_review_live`, by way of `livecheck.check_review`). Nothing here sends anything to
+# oeis.org but the live check's GETs, and nothing here submits: the page's Submit only opens oeis.org.
+
+class StatusBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["reviewing", "submitted", "rejected"]
+    note: str | None = Field(None, max_length=MAX_NOTE_CHARS)
+
+
+class NoteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: str | None = Field(None, max_length=MAX_NOTE_CHARS)
+
+
+class NoBody(BaseModel):
+    """`{}`: a write that takes nothing, and says so by refusing anything."""
+    model_config = ConfigDict(extra="forbid")
+
+
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def _refuse(status: int, detail: str) -> HTTPException:
+    return HTTPException(status, detail, headers=NO_STORE)
+
+
+@contextlib.contextmanager
+def _writing():
+    """One writable connection for one request, closed after it. The database must exist already: a
+    writable `db.connect` creates a missing one, and a dashboard that made an empty database would then
+    report an empty project. What SQLite refuses because another writer has the file (the daemon in the
+    middle of recording a run holds it for moments) is a 503, to be tried again, not a 500."""
+    try:
+        there = config.DB_PATH.is_file() and config.DB_PATH.stat().st_size > 0
+    except OSError:
+        there = False
+    if not there:                           # an empty file counts as none: connecting would fill it with a schema
+        raise _refuse(503, f"no database at {config.DB_PATH}")
+    conn = None
+    try:
+        conn = db.connect(config.DB_PATH)       # inside the `try`: connecting itself writes (the schema script)
+        yield conn
+    except db.NotMigrated as e:
+        raise _refuse(409, str(e)) from None
+    except sqlite3.OperationalError as e:
+        raise _refuse(503, f"the database is busy ({e}); try again") from None
+    except sqlite3.DatabaseError as e:
+        raise _refuse(503, f"the database could not be used ({type(e).__name__}: {e})") from None
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _note(text: str | None) -> str | None:
+    """A note as it is stored: stripped, and nothing at all when that leaves nothing. Refused (422) when it
+    holds a character that does not show or that moves the text around it: `oeisbot review list` prints
+    notes to a console, where an escape sequence clears the screen or renames the window, and a
+    right-to-left override makes a note read as something else. A line break and a tab are text."""
+    text = (text or "").strip()
+    odd = sorted({f"U+{ord(ch):04X}" for ch in text
+                  if ch not in "\n\t" and unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")})
+    if odd:
+        raise _refuse(422, f"a note is plain text; it holds {', '.join(odd[:5])}")
+    return text or None
+
+
+CONSOLE = "at a console, `oeisbot review set {id} STATUS [--note ...]` moves a review anywhere"
+
+
+@app.post("/api/reviews/{review_id}/status")
+def review_set_status(body: StatusBody, review_id: int = PathParam(ge=1, le=SQLITE_MAX_INT)):
+    """Mark a review `reviewing`, `submitted` or `rejected`, from the statuses `PAGE_MOVES` allows and
+    from no other. Rejecting needs a note: a rejection refuses every later review for the sequence, and
+    the note is what tells the next reader why. Takes no writers' lock: it makes no request and runs no
+    program, as `oeisbot review set` does not, so it works while the daemon runs."""
+    note = _note(body.note)
+    if body.status == "rejected" and note is None:
+        raise _refuse(422, "a rejection needs a note saying why")
+    with _writing() as conn:
+        try:
+            db.set_review_status(conn, review_id, body.status, note, only_from=PAGE_MOVES[body.status], append_note=True)
+        except KeyError:
+            raise _refuse(404, "no such review") from None
+        except db.MoveRefused as e:
+            # the page moves a review forward only; what it will not do, a person can still do, and is told how
+            raise _refuse(409, f"{e}; {CONSOLE.format(id=review_id)}") from None
+        except ValueError as e:
+            raise _refuse(409, str(e)) from None
+    return JSONResponse({"id": review_id, "status": body.status}, headers=NO_STORE)
+
+
+@app.post("/api/reviews/{review_id}/check")
+def review_check(body: NoBody, review_id: int = PathParam(ge=1, le=SQLITE_MAX_INT)):
+    """Ask oeis.org whether this review's new terms are published, and store the answer (two GETs through
+    the rate-limited `bfile.http_get`). It makes requests, so it takes the writers' lock, without
+    waiting: while the daemon or another command holds it this is a 409 that names the holder, and the
+    page says the daemon will check tonight. An answer that could not be read stores nothing (502).
+
+    What needs no request is settled before the lock is touched: a database that cannot store an answer
+    (409 with the migration to run, not "the daemon is running", which on such a database checks
+    nothing), no such review, and a review that is closed (`rejected` or `published`: nobody is waiting
+    for its answer, and oeis.org is not asked on its account)."""
+    with _writing() as conn:
+        if not db.reviews_migrated(conn):
+            raise db.NotMigrated()
+        row = conn.execute("SELECT status FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        if row is None:
+            raise _refuse(404, "no such review")
+        if row["status"] not in livecheck.CHECKED_STATUSES:
+            raise _refuse(409, f"review #{review_id} is `{row['status']}`; only a new, reviewing or submitted review is checked")
+        try:
+            with lock.writer("review check"):
+                verdict = livecheck.check_review(conn, review_id)
+        except lock.Held as e:
+            # `reason` and `holder` are for the page, which says "the daemon will check tonight" and not what
+            # a console is told; `detail` stays the sentence every other caller reads
+            holder = (e.owner or {}).get("command")
+            return JSONResponse({"detail": str(e), "reason": "lock_held", "holder": holder if isinstance(holder, str) else None},
+                                status_code=409, headers=NO_STORE)
+        except OSError as e:
+            raise _refuse(503, f"the writers' lock {lock.lock_path()} could not be opened ({type(e).__name__}: {e})") from None
+        except livecheck.Unreadable as e:
+            raise _refuse(502, str(e)) from None
+        except KeyError:
+            raise _refuse(404, "no such review") from None
+    return JSONResponse({"id": review_id, "state": verdict.state, "last_index": verdict.last_index,
+                         "detail": verdict.detail, "notes": list(verdict.notes)}, headers=NO_STORE)
+
+
+@app.post("/api/reviews/{review_id}/publish")
+def review_publish(body: NoteBody, review_id: int = PathParam(ge=1, le=SQLITE_MAX_INT)):
+    """Close a review whose terms were seen on oeis.org: status `published`, under `db.publish_review`'s
+    conditions (the stored check says `live`; the review is open; an attempt would not start again from
+    the old known terms). The person presses this; nothing closes a review by itself."""
+    with _writing() as conn:
+        try:
+            db.publish_review(conn, review_id, behind=livecheck.mirror_behind, note=_note(body.note))
+        except KeyError:
+            raise _refuse(404, "no such review") from None
+        except ValueError as e:
+            raise _refuse(409, str(e)) from None
+    return JSONResponse({"id": review_id, "status": "published"}, headers=NO_STORE)
 
 
 @app.get("/api/history")
@@ -566,5 +835,8 @@ def spa(path: str):
     whether or not the frontend has been built, so that the rule does not depend on it."""
     index = STATIC / "index.html"
     if path == "" and index.is_file():
-        return FileResponse(index)
+        # `no-cache`: the browser asks each time whether the page has changed. Its scripts carry a hash in
+        # their names and can be kept for ever, but this file names them, and a browser that kept it went on
+        # showing the page from before a rebuild (seen on 2026-11-25: the new tab appeared only on a hard reload).
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     raise HTTPException(404, "nothing here" if path else "dashboard not built: run `npm run build` in dashboard/")

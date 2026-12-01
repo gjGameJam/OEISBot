@@ -304,19 +304,20 @@ export function ReviewsView() {
     <>
       <Status error={error} loading={loading} hasData={!!data} />
       <div className="kpis">
-        {["new", "reviewing", "submitted", "rejected"].map((s) => <Tile key={s} label={s[0].toUpperCase() + s.slice(1)} value={fmtInt(counts[s] ?? 0)} />)}
+        {["new", "reviewing", "submitted", "published", "rejected"].map((s) => <Tile key={s} label={s[0].toUpperCase() + s.slice(1)} value={fmtInt(counts[s] ?? 0)} />)}
       </div>
       <div className="card">
         <h2>Review inbox</h2>
         <p className="caption">
-          Runs that produced new terms, open reviews first. One marked new or reviewing is waiting for a human: read the
+          Runs that produced new terms, those waiting for you first. One marked new or reviewing is waiting for a human: read the
           program until you understand it before doing anything with the terms. One marked rejected is not a result, and
-          its note says why. The dashboard never submits anything and this page is read-only; change status from the terminal with{" "}
-          <span className="mono">oeisbot review set &lt;id&gt; reviewing|submitted|rejected</span>.
+          its note says why; one marked published is closed, its terms seen on oeis.org. The dashboard never submits anything. This
+          page only shows: the To submit tab is where a result is checked, marked and closed, and{" "}
+          <span className="mono">oeisbot review set &lt;id&gt; &lt;status&gt;</span> changes a status from a terminal (and is the only way to reopen one).
         </p>
         {data && rows.length === 0 && <div className="empty">No run has produced new terms yet.</div>}
         {rows.map((r) => (
-          <div className={`review ${r.status === "rejected" ? "closed" : ""}`} key={r.id}>
+          <div className={`review ${r.status === "rejected" || r.status === "published" ? "closed" : ""}`} key={r.id}>
             {/* The same three facts, in the same order, as `oeisbot review list` (cli.review_block): the
                 sequence, the addition and where it came from, then the bookkeeping. Keep them in step. */}
             <div className="review-head">

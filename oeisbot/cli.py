@@ -270,10 +270,14 @@ def cmd_dashboard(args):
 
     if not STATIC.is_dir():
         print("dashboard not built: run `npm install` and `npm run build` in dashboard/ (API still available)")
-    print(f"OEISBot dashboard (read-only) on http://{args.host}:{args.port}")
+    print(f"OEISBot dashboard on http://{args.host}:{args.port} (it reads; its To submit page can mark, check "
+          "and close a review, and submits nothing)")
     # build the Pick map's pool now, so the first visit to that tab does not wait the several seconds it takes
     threading.Thread(target=warm, daemon=True).start()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    # proxy_headers off: uvicorn would otherwise take the client's address from X-Forwarded-For whenever
+    # FORWARDED_ALLOW_IPS trusts the peer, and the server's writes are accepted by client address
+    # (dashboard.app.WRITE_CLIENTS). There is no proxy in front of this server; the socket's peer is the client.
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", proxy_headers=False)
 
 
 def daemon_window_default() -> str:
@@ -303,9 +307,50 @@ def cmd_review(args):
     if args.action == "list":
         for r in db.review_rows(conn):
             print(review_block(r))
+    elif args.action == "check":
+        return _review_check(conn, args.id)
     else:
-        db.set_review_status(conn, args.id, args.status, args.note)
+        try:
+            if args.status == "published" and not args.force:
+                # the same two conditions the dashboard's button has: the stored live check says `live`,
+                # and the local mirror has the terms. `--force` is the hand override, and says what it skips
+                from . import livecheck
+                db.publish_review(conn, args.id, behind=livecheck.mirror_behind, note=args.note)
+            else:
+                db.set_review_status(conn, args.id, args.status, args.note)
+        except db.NotMigrated as e:
+            raise SystemExit(f"review #{args.id} not changed: {e}")
+        except KeyError:
+            raise SystemExit(f"no review {args.id}")
+        except ValueError as e:
+            hint = (" (`--force` closes it anyway: the sequence then returns to the draw with whatever known terms "
+                    "the local mirror has)" if args.status == "published" and not args.force else "")
+            raise SystemExit(f"review #{args.id} not changed: {e}{hint}")
         print(f"review #{args.id} -> {args.status}")
+
+
+def _review_check(conn, review_id: int) -> int:
+    """`oeisbot review check ID`: ask oeis.org whether the review's new terms are published, and store the
+    answer. It makes requests, so it takes the writers' lock, here and not in `main`: the lock there is
+    keyed on the top-level command, and `review list` and `review set` must go on working while a
+    daemon runs."""
+    from . import livecheck, lock
+    try:
+        with lock.writer("review check"):
+            verdict = livecheck.check_review(conn, review_id)
+    except lock.Held as e:
+        raise SystemExit(str(e))
+    except OSError as e:
+        raise SystemExit(f"review #{review_id} not checked: could not open the writers' lock "
+                         f"{lock.lock_path()} ({type(e).__name__}: {e})")
+    except (livecheck.Unreadable, db.NotMigrated) as e:
+        raise SystemExit(f"review #{review_id} not checked: {e}")
+    except KeyError:
+        raise SystemExit(f"no review {review_id}")
+    print(f"review #{review_id}: {verdict.state} ({verdict.detail})")
+    for note in verdict.notes:
+        print(f"  note: {note}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -376,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--failure")
     s.set_defaults(fn=cmd_attempts)
 
-    s = sub.add_parser("dashboard", help="read-only web dashboard")
+    s = sub.add_parser("dashboard", help="web dashboard (reads; three review writes; submits nothing)")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
     s.set_defaults(fn=cmd_dashboard)
@@ -402,8 +447,13 @@ def main(argv: list[str] | None = None) -> int:
     rs.add_parser("list")
     st = rs.add_parser("set")
     st.add_argument("id", type=int)
-    st.add_argument("status", choices=["new", "reviewing", "submitted", "rejected"])
+    st.add_argument("status", choices=list(db.REVIEW_STATUSES))
     st.add_argument("--note")
+    st.add_argument("--force", action="store_true",
+                    help="with `published`: close the review without the live check saying `live` and without "
+                         "the local mirror having the terms")
+    ck = rs.add_parser("check", help="ask oeis.org whether a review's new terms are published, and store the answer")
+    ck.add_argument("id", type=int)
     s.set_defaults(fn=cmd_review)
 
     args = p.parse_args(argv)

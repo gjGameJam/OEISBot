@@ -14,7 +14,7 @@ export function tabKeys(elementIds: string[]) {
   };
 }
 
-/** Polls a read-only API path: fetches `path`, then again every `refreshMs`, keeping the previous data while it
+/** Polls an API path that only reads (a GET): fetches `path`, then again every `refreshMs`, keeping the previous data while it
  *  refetches (no flash). `pollPath`, when given, is what the repeats ask for, so that a request which must not
  *  be repeated (a forced rebuild) is made once. An error stays until the next request for a different `path`
  *  starts or any request succeeds. */

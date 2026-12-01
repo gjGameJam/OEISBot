@@ -239,3 +239,38 @@ pre.viewer {
 .notes li.alarm::before { content: "!"; font-style: normal; color: var(--critical); }
 details.twin { margin-top: 12px; }
 details.twin summary { cursor: pointer; color: var(--text-secondary); font-size: 12.5px; margin-bottom: 8px; }
+
+/* The To submit page (item 58, Part B). A blocked line and a disagreement are marked by a rule and a word,
+   never by colour alone or by dimming text under 4.5:1. */
+.review.submit { padding: 16px 0; }
+.review.submit.disagrees { border-left: 3px solid var(--critical); padding-left: 12px; }
+.block { color: var(--text-primary); font-size: 12.5px; margin-top: 6px; display: flex; gap: 6px; font-weight: 600; }
+.block::before { content: "Blocked:"; color: var(--critical); flex: none; }
+.warn q { font-style: italic; }
+.liveline { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; font-size: 12.5px; margin: 10px 0 4px;
+            padding: 6px 10px; border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; }
+.liveline.ok { border-left-color: var(--good-text); }
+.liveline.warn, .liveline.bad { border-left-color: var(--critical); }
+.liveline.bad { font-weight: 600; }
+.ticks { display: grid; gap: 6px; margin: 14px 0 6px; font-size: 13px; }
+.ticks label { display: flex; gap: 6px; align-items: baseline; }
+.ticks .method, .marks input[type="text"] {
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; min-width: 0;
+}
+.ticks .method { max-width: 560px; }
+.copyline { margin-top: 10px; }
+.copyhead { display: flex; gap: 10px; align-items: baseline; font-size: 13px; }
+pre.viewer.line { margin: 4px 0 0; max-height: 140px; padding: 8px 10px; }
+pre.viewer.locked { user-select: none; border-style: dashed; }
+/* a locked chip is marked by its dashed border and never dimmed: the older `.chip[aria-disabled] { opacity: 0.6 }`
+   (a busy sub-tab) took this text to about 2.4:1 */
+.chip:disabled, .chip.locked { cursor: not-allowed; border-style: dashed; color: var(--text-muted); }
+.chip.locked[aria-disabled="true"] { opacity: 1; cursor: not-allowed; }
+.chip.danger { border-color: var(--critical); font-weight: 600; }
+.marks .spacer { flex: 1 1 24px; }
+.chip:disabled:hover, .chip.locked:hover { background: var(--surface-1); }
+a.chip { text-decoration: none; color: inherit; }
+.marks { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.marks input[type="text"] { flex: 1 1 280px; max-width: 560px; }
+.review.submit .caption { margin: 4px 0 0; }
+.review.submit .note { white-space: pre-line; }

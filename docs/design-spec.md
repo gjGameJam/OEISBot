@@ -187,7 +187,7 @@ Status: **Done** = implemented as specified. **Changed** = implemented different
 | Feeds difficulty weights | Done | `select.candidates` | Failure penalty (applied at next session). |
 | Prevents repeating dead ends | Done | `db.is_dead_end`, `attempt.Runnable` | Same program (sha256) + same number of known terms + deterministic failure, or verified-but-infeasible under an extension time and memory budget at least as large as the current run's, or verified with its whole extension time (at least the current run's) used up without a new term, on at least 80% CPU, or a verify timeout after at least the current verify budget. Neither verified kind holds back the entry's other PARI programs (since 2026-09-19): they get their turn in later attempts. Selection also leaves out sequences whose programs are all dead ends. |
 | Data to check the estimator | Done | `predictions` table, dashboard | |
-| Harness writes; dashboard reads | Done | `dashboard/app.py` | Dashboard opens `mode=ro` connections; tested to never write. |
+| Harness writes; dashboard reads | Changed (2026-11-25) | `dashboard/app.py` | Every GET opens `mode=ro` connections and is tested to write nothing. **Deviation since history item 58, Part B, slice 3 (2026-11-25, on the user's decision of 2026-11-19, as `data/item58/plan.md` records it, that the "To submit" page may write narrowly; uncommitted):** three POST routes write one `reviews` row each (its status and note, or its stored live check) and nothing else. Until that date this row read "Done: tested to never write". See [development](development.md#invariants), invariant 8. |
 
 ### 7. Review artifact
 
@@ -199,11 +199,11 @@ Status: **Done** = implemented as specified. **Changed** = implemented different
 
 | Spec point | Status | Where | Notes |
 |---|---|---|---|
-| FastAPI + React, read-only | Done | `oeisbot/dashboard/app.py`, `dashboard/` | |
+| FastAPI + React, read-only | Changed (2026-11-25) | `oeisbot/dashboard/app.py`, `dashboard/` | Read-only as the spec says until 2026-11-25. Since history item 58, Part B (uncommitted) a sixth tab beyond the spec's five, **To submit**, and three narrow writes to a review's own row; everything else still only reads, and nothing submits ([dashboard](dashboard.md#safety-properties)). The spec's sentence in Part 1 is left as written. |
 | Estimator accuracy, log-log | Done | Estimator accuracy tab | Stopped-before-finishing terms shown hollow (lower bounds). |
 | Queue, sortable | Done | Queue tab | α adjustable in the page. |
 | Attempts filterable by failure mode | Done | Attempts tab | Click a bar to filter; separate chart for skip reasons. |
-| Review inbox with status | Done | Review inbox tab | Read-only; status is changed with the CLI. Artifact files viewable in the page. |
+| Review inbox with status | Done | Review inbox tab | The inbox itself only shows; artifact files are viewable in the page. A status is changed with the CLI (`oeisbot review set`) or, since 2026-11-25 (history item 58, Part B, uncommitted), from the To submit tab, which moves a review forward only; reopening one is the CLI's alone. |
 | Run history | Done | Run history tab | Runs and wins per day, machine hours per day, sessions table. |
 
 ### Build order and expected outcome

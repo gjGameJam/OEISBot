@@ -243,3 +243,18 @@ def test_a_child_process_given_its_own_home_is_not_refused(tmp_path):
                           env={**os.environ, "OEISBOT_HOME": str(tmp_path)})
     assert done.returncode == 0 and done.stdout.strip() == "0", done.stderr[-500:]
     assert (tmp_path / "data" / "oeisbot.sqlite3").exists()
+
+
+def test_the_reviews_migration_is_refused_on_the_real_database(fake_real):
+    """`scripts/migrate_reviews_partB.py` rebuilds a table: under a test it must not get as far as its
+    backup. Aimed at the stand-in for the real project, as every test of a safeguard is."""
+    import importlib.util
+    import sys
+    script = Path(__file__).resolve().parent.parent / "scripts" / "migrate_reviews_partB.py"
+    spec = importlib.util.spec_from_file_location("migrate_reviews_partB_guarded", script)
+    mig = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mig
+    spec.loader.exec_module(mig)
+    with pytest.raises(guard.RealProjectRefused, match="migrating the reviews table"):
+        mig.migrate(config.DB_PATH, config.DB_PATH.with_name("backup.sqlite3"), log=lambda s: None)
+    assert nothing_was_written(fake_real)
