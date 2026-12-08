@@ -25,7 +25,7 @@ uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\oeisbot setup
 .venv\Scripts\oeisbot sync
-.venv\Scripts\python -m pytest            # 1447 tests, about 100 s until November 2026 and about 140 s since item 58's Part B; confirms the sandbox works on this machine
+.venv\Scripts\python -m pytest            # 1561 tests, about 100 s until November 2026 and about 140 s since item 58's Part B (the 1561 of item 59 have not had a timed whole run: the drive was too full on 2026-12-01); confirms the sandbox works on this machine
 ```
 
 Optional dashboard: see [dashboard](dashboard.md#running-it).
@@ -228,7 +228,7 @@ Prefer `--stop`.
 | `review check ID` | ask oeis.org whether a review's new terms are published and store the answer ([below](#checking-a-review-against-oeisorg)). Two requests. Takes the writers' lock itself. Needs the migrated table | |
 | `snapshot` | store the pool `run` would draw from, with each candidate's effective difficulty, as a snapshot the dashboard's Pick map can compare against later; prints how many candidates it held and whether anything was stored (a pool identical to the newest snapshot adds nothing). Takes about 10 s for PARI, about 30 s more with `--all`. Default budgets | `--all` (also the `run --model` pool) |
 | `daemon` | run sessions back to back, unattended, inside a window of local time; one invocation is one window ([daemon](daemon.md)). Takes the writers' lock itself. **Does nothing (one log line, exit code 2) until a person has run `--arm`** | `--window HH:MM-HH:MM` (22:00-08:00) or `always`, `--no-sync`, `--status` (read only), `--stop` (ask the running one to stop), `--arm` (allow nights to run here: writes `data/daemon/armed`, starts nothing), `--disarm` (take that back; does not stop a running daemon), `--task-xml [FILE]` (write a Task Scheduler definition to `FILE` as UTF-16, or print it; registers nothing) |
-| `dashboard` | the web UI. Every tab reads; since history item 58, Part B (2026-11-25, uncommitted) its "To submit" tab can also mark a review `reviewing`, `submitted` or `rejected`, check it against oeis.org and close it as `published`, which are three writes to that review's row and to nothing else ([below](#submitting-a-result-through-the-to-submit-page)). It submits nothing. It starts building the Pick map's PARI pool in the background so that tab opens quickly. It answers only to `127.0.0.1`, `localhost`, `::1` and the `--host` given; `--host 0.0.0.0` turns that check off and says so, **and then no write is accepted**; a write is accepted only from this machine's own address, so under any `--host` that is not a loopback address the page can read and cannot write ([dashboard](dashboard.md#safety-properties)) | `--host` (127.0.0.1), `--port` (8765) |
+| `dashboard` | the web UI. Every tab reads; since history item 58, Part B (2026-11-25; commit `7687773` since 2026-12-01, not pushed) its "To submit" tab can also mark a review `reviewing`, `submitted` or `rejected`, check it against oeis.org and close it as `published`, which are three writes to that review's row and to nothing else ([below](#submitting-a-result-through-the-to-submit-page)). It submits nothing. It starts building the Pick map's PARI pool in the background so that tab opens quickly. It answers only to `127.0.0.1`, `localhost`, `::1` and the `--host` given; `--host 0.0.0.0` turns that check off and says so, **and then no write is accepted**; a write is accepted only from this machine's own address, so under any `--host` that is not a loopback address the page can read and cannot write ([dashboard](dashboard.md#safety-properties)) | `--host` (127.0.0.1), `--port` (8765) |
 
 `setup`, `sync`, `attempt`, `run`, `recheck`, `fetch-bfiles` and `snapshot` are refused while another of
 them, or the daemon, is running (the writers' lock, above). So is `review check`, which takes the same
@@ -263,6 +263,8 @@ Budget flags on `attempt` and `run`: `--verify-s` (60), `--extend-s` (10800), `-
 | `infeasible` | verified; the next term's projection exceeds the remaining budget (time, judged only on a trustworthy cost fit since 2026-09-19, or memory: the reasons are in `detail`, and since 2026-09-30 `extra.infeasible_on` names the budget) | a longer `--extend-s` if it ran out of time, a larger `--mem-gib` if memory. Without more of *that* budget the program is a dead end and is not re-run for the same known terms |
 | `over_prediction` | verified; a new term ran far past a trusted projection | check the estimator view; the projection may be poor for this sequence. Since 2026-09-18 a projection whose seconds per cost unit are projected to exceed the rate it converted with by more than the kill factor (2 by default) is not trusted, so a likely cause now is a milder climb in that rate, or a term that is simply dearer than the cost fit expects, as at the edge of the known terms (see [known limitations](known-limitations.md#verification-and-estimation)) |
 | `extend_budget` | verified; the budget ran out without (more) new terms. Also the usual end when the next term's projection was not trusted, since only a trusted one can kill a term and only a trustworthy cost fit can stop the run before it on time | a longer `--extend-s`; with `--model`, the model is asked for a faster program right away if no new terms were found. Without new terms the program is a dead end at the same or a shorter `--extend-s` (unless the machine was so busy the job got under 80% CPU) |
+| `finished` | verified; the program ended by itself with no sign of a failure (a table that ran out, a loop with a fixed end). Rows from before 2026-12-01 with this name may be errors: until history item 59 every end after verification was stored so, and the two in the database that day, #741 and #886, both are | nothing; with `--model` the model is told the program may only cover the known range |
+| `ended_in_error` | verified; then the program failed: gp printed an error and abandoned the file, the exit code was not 0, or the runner reported an error (since history item 59, 2026-12-01). `detail` names the error. If the error was gp's `precision too low in ...`, every new term of the run was voided and the row is `verified` | read `detail`. A stack overflow or another resource limit leaves the terms before it as they were; any other error is a reason to doubt the last terms, and the win's README and card say so. Not a dead end: the daemon holds the sequence back for its cooldown and then runs it again |
 | `launch_error` | not enough free RAM to start a job | free memory |
 | `harness_error` | **our** `on_line` or `on_tick` callback raised inside the sandbox; `detail` names the exception (since 2026-09-30). The program did nothing wrong | fix the harness bug, then re-run: this is deliberately not a dead end |
 | `interrupted` | `oeisbot daemon` stopped the run: a stop request, the end of its window, or Ctrl+C (since history item 58). `detail` says how far in and in which phase. The program did nothing wrong | nothing: it is not a dead end, adds no failure penalty, and the sequence can be drawn again the next night. If the run had already found new terms it is a win like any other |
@@ -363,8 +365,14 @@ describes, or through the dashboard's To submit tab
 step 7's look at oeis.org as a stored check, and records steps 1 and 9 with buttons. Either way a
 person reads the program, checks the terms independently and presses OEIS's own Submit.
 
-**There is one waiting** as of 2026-09-28, the first the project has produced: `#1 A385331
-a(25)..a(42) new`, in `artifacts/A385331/attempt-139/` (history items 35, 44 and 49). Reviews #2 and #3
+**There are seven waiting** as of 2026-12-01 (`oeisbot review list`): `#1 A385331 a(25)..a(42) new`,
+in `artifacts/A385331/attempt-139/` (history items 35, 44 and 49), the first the project produced and
+the one the box below is about; and six from the daemon's nights of 2026-11-25 to 2026-11-30, all
+`new`: #4 A303261, #5 A133380, #6 A054133, #7 A331877, #8 A214033 and #9 A379152. Each of the six was
+vetted by one agent and attacked by a second on 2026-12-01, and the verdict on each, with what to trim
+or drop before submitting, is in [status](status.md#the-six-new-reviews-the-verdicts-of-2026-12-01);
+**review #7 carries a wrong term and its card is blocked**
+([below](#a-card-blocked-because-its-program-rounds-a-real)). Reviews #2 and #3
 were closed as `rejected` on 2026-09-28 (item 49) and are not waiting on anything.
 
 > **Read this before running anything from the checklist below.** **Steps 2 to 7 are already done**
@@ -496,9 +504,67 @@ dashboard's inbox:
       artifacts\A385331\attempt-139
 ```
 
+### Programs that compute with real numbers (history item 59)
+
+Since 2026-12-01 the pipeline refuses a PARI program that computes with real numbers and also makes an
+integer (`round`, `floor`, `ceil`, `truncate`, `\`, `\/`, `contfrac`, `bestappr`), because reproducing
+the known terms cannot show that a new term was rounded the right way: review #7's program did exactly
+that and carried a wrong a(37). The rule, its lists and what it costs are in
+[strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic). What you see of
+it:
+
+- **In `oeisbot queue` and at the head of a session**: nothing with its own name. A refused sequence
+  with no other program to run is one of the `no_supported_program` left out. `oeisbot attempt A...`
+  on one prints the reason, which begins `makes integers in a program that computes with real numbers
+  (it uses ...)`, and records a `no_supported_program` skip.
+- **In `oeisbot queue --all` and at the head of a `--model` session**: its own count,
+  `real_rounding_program` (119 on 2026-12-01). Such a sequence is not drawn for the model either; a
+  Python translation into floats would reproduce the known terms for the same reason. `oeisbot attempt
+  A... --model` still runs the model if you ask for one sequence by name, and the prompt then quotes
+  the program under a header telling the model not to translate it into floating point.
+- **In `oeisbot stats --forms`**: a row `rounds a real-number result (refused)`, for an entry with no
+  usable program of which at least one part was refused this way (`cli.form_bucket`). Not run for this
+  page, so no count is given here.
+- **In a win's `README.md`**: `**Computes with real numbers** (...)` when the program has real
+  arithmetic and rounds nothing (a real in a comparison, a test or a loop bound), and `**The program
+  stopped on an error after its last term**` when the run ended on an error.
+- **On a "To submit" card**: the flags `real_arithmetic` and `ended_in_error` for the same two cases,
+  and a block for a result whose program rounds a real, made before the refusal existed.
+
+**Reviewing a result whose program computes with reals** (the README warning or the `real_arithmetic`
+flag). The gate checked that the program reproduces the known terms at gp's working precision, 38
+digits unless the program sets more. It did not check that a comparison (`if(x < sqrt(n), ...)`), a
+test or a loop bound (`for(k=1, sqrt(n), ...)`) taken from a real came out right for the new terms,
+which are larger. Before submitting: read where the real is used; recompute the new terms with the
+precision raised well past the size of the numbers involved (`default(realprecision, N)` in a gp
+session of your own), or by an exact method (`sqrtint`, `logint`, integer arithmetic), and compare.
+Agreement at two precisions is evidence, not proof, and a constant typed into the program with a fixed
+number of digits is not improved by raising the precision around it.
+
+#### A card blocked because its program rounds a real
+
+On 2026-12-01 that is **review #7, A331877** (attempt #741), and only that one. The card shows the
+sentence `program.gp makes integers in a program that computes with real numbers (it uses ...)` and
+offers no DATA line, no signed line and no download. **Nothing on the page lifts the block, and the
+rule is not to be weakened to lift it.** Your options, both yours alone:
+
+1. **Reject the review**: `.venv\Scripts\oeisbot review set 7 rejected --note "..."`, or Reject on the
+   page with a note. A rejected review keeps the sequence out of every draw.
+2. **Submit by hand from values recomputed independently of the artifact.** The artifact's b-file must
+   not be uploaded and its DATA must not be pasted: by the vetting of 2026-12-01
+   (`data/item59/review.md`, the table at its end) its a(37) is wrong, the correct value being
+   394349743757828972772249514248487985 by two independent recomputations at 130 and 220 digits, and
+   the other 23 new terms are correct. Those recomputations were made by agents in a session and their
+   reports were not kept on disk, so **recompute the terms yourself before submitting anything**; the
+   same vetting notes that the entry's `%F` has `x/log(x)` where the program integrates `1/log(x)`.
+   Then record it with `oeisbot review set 7 submitted --note "..."`, naming how the terms were
+   recomputed.
+
+Leaving it at `new` costs nothing but the sequence's place in the draw (an open review keeps it out).
+
 ### Checking a review against oeis.org
 
-`.venv\Scripts\oeisbot review check ID` (history item 58, Part B, slice 2; 2026-11-25, uncommitted)
+`.venv\Scripts\oeisbot review check ID` (history item 58, Part B, slice 2; 2026-11-25; commit `7687773` since 2026-12-01, not pushed)
 asks oeis.org whether the review's new terms are published and stores the answer in the review's three
 live columns. The reference for what is compared is
 [pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck). **It has not been run on the real
@@ -626,7 +692,7 @@ user's step:
 
 ### Submitting a result through the "To submit" page
 
-History item 58, Part B, slices 3 and 4 (2026-11-25, built, reviewed, uncommitted). The dashboard's
+History item 58, Part B, slices 3 and 4 (built and reviewed 2026-11-25; commit `7687773` since 2026-12-01, not pushed). The dashboard's
 **To submit** tab (`http://127.0.0.1:8765/#submit`) shows one card for each review at `new` or
 `reviewing` whose terms the stored check has not seen on oeis.org, and under them the reviews marked
 `submitted` and not yet closed. **The page submits nothing and sends nothing to oeis.org.** It gives

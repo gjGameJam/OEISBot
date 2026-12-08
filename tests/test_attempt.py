@@ -531,7 +531,7 @@ def test_pending_retry_survives_broken_state_and_repeats_safely(env, monkeypatch
 
 # ------------------------------------------------------------------ PARI plan, selection check, model after PARI
 
-# verifies all 15 known terms, then errors on a(16): verified, no new terms (stop `finished`)
+# verifies all 15 known terms, then errors on a(16): verified, no new terms (stop `ended_in_error`; `finished` until item 59)
 VERIFIES_ONLY = 'a(n) = if(n > 15, error("too slow"), prime(n))'
 FAR_PREDICATE = "isok(k) = isprime(k)"
 FAR_DATA = "2,3,1000000007"          # a predicate search to 1e9 cannot finish inside FAST's 30 s verify budget
@@ -603,7 +603,7 @@ def test_a_verified_pari_program_stops_the_other_pari_programs(env):
     # later blocks run first: block 2 verifies without new terms, so block 1 (which would win) must not run
     state["program"] = ["a(n) = prime(n)", VERIFIES_ONLY]
     rep = attempt.attempt_sequence(conn, "A999999", FAST, log=lambda m: None)
-    assert rows(conn) == [("pari:a(n)", "verified", "finished")] and rep.artifact is None
+    assert rows(conn) == [("pari:a(n)", "verified", "ended_in_error")] and rep.artifact is None
 
 
 def test_model_tries_after_a_correct_but_unproductive_pari_program(env):
@@ -614,7 +614,7 @@ def test_model_tries_after_a_correct_but_unproductive_pari_program(env):
     model = FakeModel([PLAN, '{"form": "function"}', WRONG_START, PRIMES_PY])   # the 2nd generation wins
     rep = attempt.attempt_sequence(conn, "A999999", FAST, log=lambda m: None, model=model)
     assert rep.artifact, rep.lines
-    assert rows(conn) == [("pari:a(n)", "verified", "finished"), ("python:model", "failed", "bad_index"),
+    assert rows(conn) == [("pari:a(n)", "verified", "ended_in_error"), ("python:model", "failed", "bad_index"),
                           ("python:model", "extended", "max_new_terms")]
     pari_id = rep.attempt_ids[0]
     held = [29, 31, 37, 41, 43, 47]               # a(10)..a(15): held out from the model
@@ -622,7 +622,7 @@ def test_model_tries_after_a_correct_but_unproductive_pari_program(env):
         prompt = "\n".join(m["content"] for m in call if m["role"] == "user")
         assert "[truncated]" in prompt and "already reproduces all 15 known terms" in prompt
         assert re.search(rf"block 1, in \d+\.\d s, attempt #{pari_id}\)", prompt)
-        assert "It may only cover the known range" in prompt       # it ended by itself (`finished`)
+        assert "It may only cover the known range" in prompt       # it ended by itself, on its own error
         assert not [v for v in held if re.search(rf"\b{v}\b", prompt)]
     readme = (tmp / "artifacts" / "A999999" / f"attempt-{rep.attempt_ids[-1]}" / "README.md").read_text()
     assert "Compare with the entry's program:" in readme and f"attempt #{pari_id}" in readme
@@ -730,7 +730,7 @@ def test_a_verified_pari_run_with_too_few_terms_for_the_model(env):
     model = FakeModel([])
     rep = attempt.attempt_sequence(conn, "A999999", FAST, log=lambda m: None, model=model)
     assert model.calls == [] and rep.skipped == "too_few_known_terms"
-    assert rows(conn) == [("pari:a(n)", "verified", "finished"), ("python:model", "skipped", "too_few_known_terms")]
+    assert rows(conn) == [("pari:a(n)", "verified", "ended_in_error"), ("python:model", "skipped", "too_few_known_terms")]
 
 
 @pytest.mark.parametrize("verdict", [(True, "live entry ends at a(15)"),
@@ -795,6 +795,29 @@ def test_selection_leaves_out_what_could_only_be_skipped(env, program, data, rea
     assert pool(conn, model=True)[0] == ["A999999"]
     # and attempting it anyway records exactly the reason the check predicted
     assert attempt.attempt_sequence(conn, "A999999", FAST, log=lambda m: None).skipped == reason
+
+
+def test_a_sequence_whose_program_rounds_a_real_is_left_out_of_both_pools(env):
+    """Item 59. Without the model there is nothing to run (`no_supported_program`, like any refused
+    block). With it, the draw is stopped too, by the second selection-policy key: a Python translation
+    of `round(C*intnum(...))` in floats reproduces every known term just as the original did, and
+    nothing downstream reads a Python program for real arithmetic."""
+    conn, state, _ = env
+    state["program"] = "a(n) = round(Pi*n^2)"
+    add_row(conn)
+    names, keep = pool(conn)
+    assert names == [] and keep.left_out == {"no_supported_program": 1}
+    names, keep = pool(conn, model=True)
+    assert names == [] and keep.left_out == {"real_rounding_program": 1}
+    # the control: real arithmetic with nothing made into an integer stays in both
+    state["program"] = "a(n) = prime(n) + (sqrt(n) > 99.5)"
+    assert pool(conn)[0] == ["A999999"] and pool(conn, model=True)[0] == ["A999999"]
+    # and the skip an attempt records says why, in fixed words
+    state["program"] = "a(n) = round(Pi*n^2)"
+    rep = attempt.attempt_sequence(conn, "A999999", FAST, log=lambda m: None)
+    assert rep.skipped == "no_supported_program"
+    detail = conn.execute("SELECT detail FROM attempts ORDER BY id DESC LIMIT 1").fetchone()["detail"]
+    assert "makes integers in a program that computes with real numbers (it uses `round`" in detail
 
 
 def test_a_conjectural_sequence_is_left_out_of_the_model_pool_too(env):

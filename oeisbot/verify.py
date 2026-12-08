@@ -15,6 +15,7 @@ Runs a program in the sandbox and checks every term as it streams out, as (index
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import time
@@ -80,6 +81,13 @@ class Stop(str, Enum):
     EXTEND_BUDGET = "extend_budget"
     MAX_NEW_TERMS = "max_new_terms"
     FINISHED = "finished"                # program ended by itself after verification
+    # The program ended by itself after verification BECAUSE IT FAILED: an error gp printed before giving
+    # up on the file (it still exits 0), a non-zero exit, an exception the runner reported. Until item 59
+    # this was `finished`, which read as a clean end: attempt #741 was stopped by "precision too low in
+    # roundr" with a wrong term already emitted, and #886 by a stack overflow. Like `finished` it is no
+    # dead end and retires nothing; unlike it, the stderr tail is in the detail, and a win that ends this
+    # way says so in its README and on its card.
+    ENDED_IN_ERROR = "ended_in_error"
 
 
 _STATUS_TO_STOP = {
@@ -249,6 +257,64 @@ def _stderr_tail(res: RunResult, lines: int = 3) -> str:
     said = [s[:STDERR_LINE_CHARS] for s in (l.strip() for l in res.stderr_tail.strip().splitlines())
             if set(s) - _RULE_CHARS]
     return " | ".join(said[-lines:])
+
+
+# gp's own error lines start with two spaces and three stars; its debug output (`*** p = 7`, `*** Changing
+# sub factor base`) starts at the margin and is not an error
+_GP_STARRED = re.compile(r"^  \*\*\*\s+\S")
+# not errors though written the same way: `*** Warning: ...`, `*** f: Warning: increasing stack size`,
+# `*** user warning: ...`, and with debugmem raised `*** matrix: collecting garbage in matrix.`
+_GP_NOT_AN_ERROR = re.compile(r"\bwarning\b|collecting garbage in", re.I)
+# where the error happened, not what it was: `*** at top-level: ...`, `*** in function a: ...`
+_GP_CONTEXT = re.compile(r"^  \*\*\*\s+(at top-level|in function|in anonymous function|\[\.\.\.\] at)\b")
+GP_GAVE_UP = "... skipping file"       # what gp prints when an error makes it abandon the script
+# gp refusing to turn a real into an integer because the real does not hold the integer's digits: the
+# template is `precision too low in %Ps.`, filled with `roundr`, `truncr` or `floorr` `(precision loss in
+# truncation)` (read out of gp.exe 2.17.4's strings, item 59). Unlike a stack overflow this says the
+# program computes integers from reals at a precision that has just run out, so the terms it emitted on
+# the way there cannot be told from wrong ones: attempt #741 had emitted a wrong a(37) three terms before
+# gp gave up at a(40).
+_GP_PRECISION_LOST = re.compile(r"^  \*\*\*\s.*precision too low in ")
+PRECISION_VOID_NOTE = "its new terms are void: integers taken from reals whose precision ran out"
+# appended to the detail of a stop of our own when the program had ALREADY failed by then (the reader
+# threads go on draining after a halt, so a fast program can emit its last terms, die, and only then be
+# halted for `max_new_terms`). Fixed words on purpose: a detail of such a stop can reach a model prompt
+# through codegen.slow_program_note, which must never carry text the program wrote.
+ALREADY_FAILED_NOTE = "; the program had already stopped on an error of its own"
+
+
+def _gp_said(res: RunResult) -> list[str]:
+    """gp's stderr lines that are an error's, as written (indentation kept: `_GP_STARRED` needs it)."""
+    return [l.rstrip() for l in res.stderr_tail.splitlines()
+            if _GP_STARRED.match(l) and set(l.strip()) - _RULE_CHARS and not _GP_NOT_AN_ERROR.search(l)]
+
+
+def gp_error(res: RunResult) -> bool:
+    """Did gp stop on an error? It prints the error to stderr, skips the rest of the file and exits 0,
+    so the exit code says nothing. Either sign is enough: the line with which it abandons the file, or
+    an error line (`_GP_STARRED`, less the shapes in `_GP_NOT_AN_ERROR`). The tail is the last 64 KiB
+    and an error is the last thing gp writes, so noise before it cannot scroll it out; both signs are
+    read all the same. A program that writes such a line itself only gets its own run called an error,
+    and one that swallows its error (`iferr(..., E, quit)`) is not seen: that is the program's choice."""
+    return (any(l.strip().startswith(GP_GAVE_UP) for l in res.stderr_tail.splitlines())
+            or bool(_gp_said(res)))
+
+
+def gp_lost_precision(res: RunResult) -> bool:
+    return any(_GP_PRECISION_LOST.match(l) for l in _gp_said(res))
+
+
+def _gp_error_text(res: RunResult) -> str:
+    """What gp's error was, for a detail: from the line that names it (not the lines saying where it
+    happened) to the end, less the line that abandons the file, at most three. `_stderr_tail` alone
+    loses the error for a stack overflow, which is followed by two more lines and the abandoning one."""
+    lines = [l for l in res.stderr_tail.splitlines() if set(l.strip()) - _RULE_CHARS
+             and not l.strip().startswith(GP_GAVE_UP)]
+    named = [i for i, l in enumerate(lines) if _GP_STARRED.match(l) and not _GP_NOT_AN_ERROR.search(l)
+             and not _GP_CONTEXT.match(l)]
+    if not named:
+        return _stderr_tail(res)
+    return " | ".join(l.strip()[:STDERR_LINE_CHARS] for l in lines[named[-1]:named[-1] + 3])
 
 
 def measured_rate(records: list[TermRecord]) -> tuple[float, float, int] | None:
@@ -611,11 +677,35 @@ class Harness:
             if res.status in _STATUS_TO_STOP:
                 stop, detail = _STATUS_TO_STOP[res.status], res.stop_reason or res.status.value
             elif self.verified_at is not None:
-                stop, detail = Stop.FINISHED, "program ended after verification"
+                # An end the program did not choose is not a clean one (item 59). The terms before it
+                # stand as far as verification goes, so the outcome is unchanged; what changes is that
+                # the row, the README and the card say how the run ended.
+                gp_failed = self.program.language == "gp" and gp_error(res)
+                if self.child_error or res.exit_code not in (0, None) or gp_failed:
+                    # the sandbox's own reason first: a program it stopped (for starting a child process)
+                    # leaves with exit code 1 and nothing of its own to say
+                    why = (self.child_error or res.stop_reason or (_gp_error_text(res) if gp_failed else "")
+                           or _stderr_tail(res) or f"exit code {res.exit_code}")
+                    stop, detail = Stop.ENDED_IN_ERROR, f"program stopped on an error after verification: {why}"
+                else:
+                    stop, detail = Stop.FINISHED, "program ended after verification"
             elif self.child_error or res.exit_code != 0:
                 stop, detail = Stop.CRASH, self.child_error or f"exit code {res.exit_code}: {_stderr_tail(res)}"
             else:
                 stop, detail = Stop.INCOMPLETE, f"program ended after {len(self.records)} terms"
+        if self.verified_at is not None and self.program.language == "gp":
+            if gp_lost_precision(res):
+                # Whatever stopped the run, and whichever of us stopped it first: no new term of a run
+                # that ended this way is kept, as for a contract error (`on_line`). Which of them are
+                # wrong cannot be known from here, so none stands. It only ever takes results away.
+                for rec in self.records:
+                    if rec.kind == "new":
+                        rec.kind = "void"
+                stop = Stop.ENDED_IN_ERROR
+                detail = (f"program stopped on an error after verification: {_gp_error_text(res)}; "
+                          f"{PRECISION_VOID_NOTE}")
+            elif stop is not Stop.ENDED_IN_ERROR and gp_error(res):
+                detail = f"{detail}{ALREADY_FAILED_NOTE}"
         # A program can fail and still exit 0 -- gp prints its error, skips the rest of the file and leaves
         # with status 0 -- so an `incomplete` says why only on stderr. The same holds for a run killed at
         # the verify budget or by a sandbox cap before a single term: nothing else recorded says what it

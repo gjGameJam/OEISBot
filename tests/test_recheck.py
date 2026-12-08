@@ -360,3 +360,50 @@ def test_release_does_not_promise_a_run_log_it_has_not_seen(tmp_path, monkeypatc
     attempt.release_pending(conn, attempt_id, log=lines.append)
     assert any("the row names no run log" in line for line in lines), lines
     conn.close()
+
+
+def test_the_readme_says_when_the_program_stopped_on_an_error_or_computes_with_reals(tmp_path):
+    """Item 59. Attempts #741 and #886 ended on gp errors and their READMEs said `finished: program ended
+    after verification`; and nothing told the reader that #741's program rounds real arithmetic."""
+    win = a_win()
+    win.stop = Stop.ENDED_IN_ERROR
+    win.detail = "program stopped on an error after verification: *** binomial: the PARI stack overflows !"
+    text = (artifact.write(win, 1, "The primes.", Budgets(), "still new", root=tmp_path / "error")
+            / "README.md").read_text(encoding="utf-8")
+    assert "| Why it stopped | ended_in_error: program stopped on an error after verification: " in text
+    assert "**The program stopped on an error after its last term**" in text
+    assert "Computes with real numbers" not in text          # a Python program: not read as GP
+
+    real = a_win()
+    real.program = Program("gp", "a(n) = if(sqrt(n) > 2.5, 1, 0)", origin="A999999 %o (PARI) block 1",
+                           strategy="pari:a(n)", script="a(n) = if(sqrt(n) > 2.5, 1, 0)\n\\\\ driver\n")
+    text = (artifact.write(real, 1, "The primes.", Budgets(), "still new", root=tmp_path / "real")
+            / "README.md").read_text(encoding="utf-8")
+    assert "**Computes with real numbers** (a decimal literal, sqrt)." in text
+    assert "stopped on an error" not in text
+
+    clean = (artifact.write(a_win(), 1, "The primes.", Budgets(), "still new", root=tmp_path / "clean")
+             / "README.md").read_text(encoding="utf-8")
+    assert "stopped on an error" not in clean and "real numbers" not in clean
+
+
+def test_the_readme_keeps_its_table_row_whole_and_warns_for_a_run_we_stopped_after_it_failed(tmp_path):
+    """Item 59's review. An error ending's detail joins stderr lines with ` | `, which would end the
+    table cell early and drop the rest; and a run halted for `max_new_terms` after the program had
+    already failed carries the warning too, by the fixed words `verify` appends."""
+    from oeisbot import verify
+    win = a_win()
+    win.stop = Stop.ENDED_IN_ERROR
+    win.detail = ("program stopped on an error after verification: *** binomial: the PARI stack overflows ! | "
+                  "current stack size: 5153960768 (4915.200 Mbytes)")
+    text = (artifact.write(win, 1, "The primes.", Budgets(), "still new", root=tmp_path / "pipes")
+            / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if line.startswith("| Why it stopped |"))
+    assert row.endswith("the PARI stack overflows ! \\| current stack size: 5153960768 (4915.200 Mbytes) |")
+    assert row.replace("\\|", "").count("|") == 3                 # two cells and no more
+
+    halted = a_win()
+    halted.detail = "5 new terms" + verify.ALREADY_FAILED_NOTE
+    text = (artifact.write(halted, 1, "The primes.", Budgets(), "still new", root=tmp_path / "halted")
+            / "README.md").read_text(encoding="utf-8")
+    assert halted.stop is Stop.MAX_NEW_TERMS and "**The program stopped on an error after its last term**" in text

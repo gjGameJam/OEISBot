@@ -57,6 +57,16 @@ ENTRY_PROGRAM_NOTE = "the entry's own program"
 CONJECTURAL_PROGRAMS_NOTE = ("Programs the author calls conjectural or heuristic (do NOT assume they are correct: "
                              "a term such a program produces is a conjecture, not a result, and reproducing its "
                              "formula proves nothing):")
+# The same protection for the other refusal (item 59): a program that makes integers from real-number
+# arithmetic is not "correct" past the precision it was run at, and a translation into floats or
+# `math.sqrt` would reproduce every known term for the same reason the original did. The PARI stage
+# refuses such a block (`pari.rounds_a_real`); here the model keeps the method and is told what not to
+# copy. The wording is the protection, as above.
+REAL_ROUNDING_PROGRAMS_NOTE = ("Programs that make integers from real-number arithmetic at a fixed precision (do "
+                               "NOT translate them into floating point, `math` functions or a fixed number of "
+                               "digits: such a program agrees with the known terms and then goes wrong when the "
+                               "digits run out; use exact integer or rational arithmetic, or say that you "
+                               "cannot):")
 
 
 @dataclass
@@ -82,6 +92,15 @@ def slow_program_note(v: VerifiedRun) -> str:
     if v.stop == Stop.FINISHED.value:
         # it ended by itself: it may only cover the known range (a table, a fixed search limit)
         return (f"{head}, but then ended without a further term ({v.stop}: {v.detail}). It may only cover the "
+                "known range: write a program that keeps going, using a fast method.")
+    if v.stop == Stop.ENDED_IN_ERROR.value:
+        # The detail is the program's own stderr, which this note's contract (never a term value) cannot
+        # vouch for: an entry's `error("a(20) = ", v)` would put a held-out value in the prompt. Only the
+        # fact goes through (item 59).
+        # The advice is `finished`'s: nearly every gp run that used to be recorded as `finished` was this
+        # (the drivers loop without end, so a gp program ends by itself only on an error: a table read
+        # past its last entry, an `error("too slow")`).
+        return (f"{head}, but then stopped on an error before a further term ({v.stop}). It may only cover the "
                 "known range: write a program that keeps going, using a fast method.")
     return (f"{head}, but then found no new term ({v.stop}: {v.detail}). A Python translation of it will be no "
             "faster: the goal is a fundamentally faster method.")
@@ -118,14 +137,22 @@ def _context(entry: Entry, known: KnownTerms, limit: int = 2500, note: str | Non
     # a held-out one, which invariant 5 forbids. Latent today (all 7 flagged entries have exactly one
     # eligible program, so nothing can be promoted).
     shown4 = progs[:4]
-    clean = [p for p in shown4 if p.language != "pari" or pari.conjectural(p.code) is None]
     flagged = [(p, w) for p in shown4 if p.language == "pari" and (w := pari.conjectural(p.code)) is not None]
+    disclaimed = {id(p) for p, _ in flagged}
+    # a block that is both goes under the author's own word, the stronger of the two warnings
+    rounding = [p for p in shown4 if p.language == "pari" and id(p) not in disclaimed
+                and pari.rounds_a_real(p.code) is not None]
+    held = disclaimed | {id(p) for p in rounding}
+    clean = [p for p in shown4 if id(p) not in held]
     if clean:
         parts.append("Existing programs (correct, possibly slow):\n" + "\n".join(
             f"  ({p.tag}) {p.code[:600]}" for p in clean))
     if flagged:
         parts.append(CONJECTURAL_PROGRAMS_NOTE + "\n" + "\n".join(
             f"  ({p.tag}) [the author's own comment says \"{w}\"] {p.code[:600]}" for p, w in flagged))
+    if rounding:
+        parts.append(REAL_ROUNDING_PROGRAMS_NOTE + "\n" + "\n".join(
+            f"  ({p.tag}) {p.code[:600]}" for p in rounding))
     text = "\n".join(parts)
     return text if len(text) <= limit * 4 else text[: limit * 4] + "\n  [truncated]"
 

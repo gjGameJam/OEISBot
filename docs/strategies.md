@@ -282,6 +282,15 @@ and are refused for what their author said about the program, not for its shape,
 refused), which is why the shift here is much larger than the 7 this item refused. Re-run
 `oeisbot stats --forms` rather than adjusting these by hand.
 
+**Since history item 59 (2026-12-01) the command prints one more row, `rounds a real-number result
+(refused)`**, for entries whose only obstacle is the refusal of
+[programs that make integers from real-number arithmetic](#programs-that-make-integers-from-real-number-arithmetic).
+The table above was not re-measured for it: the command was not run for that documentation pass, the
+mirror has been pulled every night since 2026-11-25, and every row has moved. The item's own count, on
+the mirror of 2026-12-01, is 123 entries with a refused part and 109 with every PARI part refused
+(`data/item59/measure.txt`); how many of those land in the new row, and not in an earlier one of
+`form_bucket`'s order, was not counted.
+
 ### Programs that call another entry's helper
 
 An OEIS `%o` block may use a helper defined in a *different* entry: `A147803(n) = ... A007947(n-a) ...`,
@@ -420,6 +429,134 @@ as the skip reason `no_supported_program`.
   can still implement it from there. See [known limitations](known-limitations.md#strategies) for the
   measurement and why filtering `%C`/`%F` is not the obvious fix.
 
+### Programs that make integers from real-number arithmetic
+
+History item 59 (2026-12-01; uncommitted when this was written). Everything in this section is read
+from `oeisbot/strategies/pari.py`, `oeisbot/strategies/codegen.py`, `oeisbot/attempt.py` and
+`oeisbot/cli.py` as they stood that day; the counts are from `data/item59/measure.txt` and
+`data/item59/review.md`, and each says which.
+
+gp computes with reals at a working precision, 38 significant digits unless the program asks for more.
+`round(C*intnum(...))` is then the nearest integer to an approximation, right only while the
+approximation's error stays below the distance to the next half-integer. **Reproducing the known terms
+cannot show that**: they are the small ones, where there are digits to spare, and the new terms are
+where the digits run out. Attempt #741 (A331877, started `2026-11-29T09:38:17+00:00` in a daemon night) ran the entry's
+`C=3.3197...; for(n=1,15,print1(round(C*intnum(x=2,10^n,1/log(x))),", "))`, reproduced 15 of 15 known
+terms, emitted 24 new ones and opened review #7; by the vetting of 2026-12-01 its a(37) is one too
+high (two independent recomputations at 130 and 220 digits agree on the other value; the reports were
+not kept, `data/item59/review.md` records the verdict), a(38) and a(39) are right, and at n = 40 gp
+raised `round: precision too low in roundr` and gave up (that line is in the artifact's `run.json`).
+Asked on 2026-12-01 whether to refuse such programs, confirm them at two precisions, or only warn, the
+user chose **refuse**.
+
+`pari.rounds_a_real` finds them statically, and `build_candidates` rejects the part, for **every**
+form it could yield, with reason `makes integers in a program that computes with real numbers (it uses
+<how>, and computes with <what>): its integers depend on the working precision, which reproducing the
+known terms cannot check`, surfacing as the skip reason `no_supported_program`. The check sits directly
+after the conjectural one and works the same way: on the raw part text (the rounding often sits in the
+loop the def form drops), per signed part (a clean part beside a refused one is still built:
+`test_a_clean_part_beside_a_refused_one_is_still_built`), and a part that is both is filed under its
+author's own word, because the conjectural check comes first.
+
+- **Like `pari.conjectural` it never judges a term; it only stops a run. Unlike it, it reads live
+  code, not comments**: every match is tested against `code_mask`, so a name in a comment or a string
+  is not seen.
+- **What counts as real arithmetic** (`pari.real_arithmetic`, which returns the sorted markers):
+  - a call of one of `_REAL_FUNCTIONS`, a name followed by `(` and not preceded by a letter, digit or
+    underscore. The tuple, exactly: `intnum`, `intnumromb`, `sumnum`, `suminf`, `prodinf`,
+    `prodeuler`, `sumalt`, `sumpos`, `solve`, `zeta`, `log`, `exp`, `sqrt`, `sqrtn`, `gamma`,
+    `lngamma`, `psi`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `besselj`,
+    `besselk`, `eint1`, `lambertw`, `agm`, `polroots`, `polrootsreal`, `erfc`, `dilog`, `polylog`,
+    `lfun`, `ellanalyticrank`, `prodeulerrat`, `sumeulerrat`, `lfunzeros` (41 names; the last four were
+    added by the item's review). `sqrtint`, `logint`, `sqrtnint` and `znlog` are exact, are other
+    names, and are not matched;
+  - one of `_REAL_CONSTANTS`, `Pi`, `Euler`, `Catalan`, as a bare name: not part of a longer name and
+    not followed by `(` (`Catalan(n) = ...` is somebody's function);
+  - `a decimal literal` (`DECIMAL_LITERAL`): `1.5`, `1.` and `.5`, with or without an exponent
+    (`1.5e3`), and `1e-3`; never the `..` of a range, a member access (`x.pol`) or part of a name;
+  - `a fractional exponent` (`FRACTIONAL_EXPONENT`): `^(1/` and `^(1+1/`, the only exponent shapes
+    that state a root in the text (`n^(1/2)`, `x^(1+1/n)`);
+  - `a precision setting` (`PRECISION_SETTING`): the names `realprecision`, `realbitprecision`,
+    `localprec`, `localbitprec`, or a `\p` or `\ps` directive at the start of a line. Only a program
+    computing with reals sets one.
+- **What counts as making an integer** (`pari.rounds_a_real`): a call of one of
+  `_ROUNDING_FUNCTIONS`, exactly `round`, `floor`, `ceil`, `truncate`, `contfrac`, `bestappr`; or
+  `integer division` (`INTEGER_DIVISION`), the operators `\` and `\/`, which on a real are the same
+  floor in another spelling (A050808's `ispseudoprime(exp(n)\1)` beside A059303's
+  `isprime(floor(exp(k))+1)`). The operator is read as one only with something before it on its line
+  and something after it: a `\p 50` directive starts its line, a trailing `\` continues a line, and
+  `\\` is a comment and masked. `contfrac` and `bestappr` are there because their integers come from
+  the real they are given.
+- **The four phrases.** `a decimal literal`, `a fractional exponent`, `a precision setting` and
+  `integer division` are the markers that are not names. In the reason and on the card a name is
+  written in backticks and a phrase as words: `` `floor`, and computes with `sqrt` and a decimal
+  literal `` (`pari.real_rounding_words`). **Every word of a reason comes from these fixed lists and
+  constants**, so nothing the program wrote can ride along in it (one listed name, `eint1`, has a
+  digit of its own). `tests/test_pari.py` asserts both tuples literally
+  (`test_the_lists_are_these_and_no_others`) and that a reason holds no text of the program's
+  (`test_the_refusal_names_fixed_words_and_never_the_programs_own_text`).
+- **Both signs anywhere in one part refuse it; they are not required to meet.** On an exact argument
+  every rounding function is exact, and the rule does not ask what the argument is: deciding whether
+  the rounding is applied to the real would be inferring a fact the text does not state, the kind of
+  static check item 46 measured and threw away. So the reason says the program *uses* the one *and
+  computes with* the other, never that one is applied to the other, and a caller must not say more.
+- **The measured price** (2026-12-01, on the mirror of that day). From `data/item59/measure.txt`, read
+  for this page: 5,359 `more` entries have a PARI program (5,832 parts); **235 have a part that
+  computes with reals; 123 have a refused part, 109 of them with every PARI part refused; 112 compute
+  with reals and are not refused.** By rounding marker in the refused parts: `floor` 43, integer
+  division 40, `round` 20, `ceil` 14, `contfrac` 5, `truncate` 2, `bestappr` 2. From the item's second
+  reviewer's reading, as `data/item59/review.md` records it (not repeated for this page): of the first
+  75 refused parts, under the first version of the rule, 64 feed a rounded real into a term or a
+  decision, 9 only into a bound or a size where one off changes no term, and 2 are exact after all
+  (A348126 and A275110, neither a usable integer sequence by the reviewer's account); of the 36 entries
+  integer division adds, 26 divide a real and 10 divide integers in a part that has a real elsewhere.
+  **So the rule over-reaches, knowingly: on those two samples about 21 of 111 refusals (9 + 2 + 10)
+  are of programs whose terms the rounding does not decide.** No rule stated in the text separates
+  them, so they are refused together. **Re-measure before narrowing or widening a list**
+  (`data/item59/measure.py`): the tests pin both tuples and every pattern.
+- **What is deliberately not read.**
+  - **The bare exponent form `1e6`.** It is a real to gp, but by `data/item59/review.md` and the
+    comment in `pari.py` it was measured at 294 uses in the corpus, loop bounds throughout in the
+    sample (`forprime(p=2, 1e9, ...)`), where it decides how far a loop runs and never a term's value.
+    (`data/item59/literals.txt` as it stands holds the decimal-point forms only, 80 uses in six
+    groups; the 294 is not in a file read for this page.)
+  - **The wider `^(a/b)`.** By the comment in `pari.py` it is exact in 8 of its 21 entries
+    (`p^(e/2)` with e even, `Mod(d,k)^(k/d)`), so only the two root shapes are read.
+  - **What the argument of `contfrac` or `bestappr` is.** A continued fraction of a rational is
+    exact; such a part is refused only when a real marker is somewhere in it, and then whether or not
+    the real is what `contfrac` is given.
+  - **A real used only as a loop bound or in a comparison**, with no rounding in the part: not
+    refused, flagged (the README warning and the card's `real_arithmetic` flag, whose text names loop
+    bounds; 17 entries by the reviewer's count).
+  - **Spellings with no hit in the corpus**: `Pi()`, a comment between a name and its parenthesis
+    (`sqrt /* c */ (n)`), a function passed by name (`apply(sqrt, v)`). Left, and recorded in
+    [known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59).
+- **The model is offered such a program only under its own header.** `codegen._context` takes a PARI
+  block that `rounds_a_real` flags (and that is not already under the conjectural header, which wins)
+  out of "Existing programs (correct, possibly slow)" and quotes it under
+  `codegen.REAL_ROUNDING_PROGRAMS_NOTE`, exactly: *"Programs that make integers from real-number
+  arithmetic at a fixed precision (do NOT translate them into floating point, `math` functions or a
+  fixed number of digits: such a program agrees with the known terms and then goes wrong when the
+  digits run out; use exact integer or rational arithmetic, or say that you cannot):"*. The wording is
+  the protection, as for the conjectural header; do not soften it. Per block, PARI blocks only.
+- **And the sequence is left out of the `--model` draw**, under the pool key `real_rounding_program`
+  (`Runnable._why_not`, keyed on `pari.rejected_as_real_rounding`, which matches the constant
+  `pari.REAL_ROUNDING_REASON` at the start of a reason and never the rest of the wording). A header
+  can only ask; nothing downstream reads a Python program for floats, and a translation of
+  `round(C*intnum(...))` into floats reproduces every known term just as the original did. Like
+  `conjectural_program` it is a selection policy and not the skip an attempt would record: only the
+  draw is blocked, and `oeisbot attempt A... --model` still runs the model. It is returned only when
+  the entry has no PARI program left to run. `oeisbot queue --all --limit 0` counted 119 under it on
+  2026-12-01 (run for this page).
+- **`oeisbot stats --forms` has a row for it**: `cli.form_bucket` returns `rounds a real-number result
+  (refused)` for an entry with no candidate, no list-printer, helper or conjectural rejection, and a
+  real-rounding one; the order matters and the first match wins. The command was not run for this
+  page, and the coverage table above is still the 2026-09-26 snapshot, without this row.
+- **Nothing here was confirmed by running gp.** The sandbox needs 8 GiB free on the drive and it had
+  under 2 on 2026-12-01, so `\` on a real past its precision, `x^(1/2)` on perfect powers, whether
+  `Pi()` parses, and every sandbox test of the item are unchecked
+  ([known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59)).
+
 ### Correctness caveats
 
 - **Predicates are searched from `k = 1`.** A predicate that wrongly accepts smaller numbers would emit a
@@ -469,7 +606,10 @@ no network, so it cannot reach the model.
   program and its attempt id, how long it took to reproduce all N known terms (when known), and its stop
   reason and detail (`slow_program_note`). After a stop by the budget or a projection it says a Python
   translation will be no faster; when the program ended by itself (`finished`) it says the program may
-  only cover the known range and asks for one that keeps going. It holds timings and a stop reason, never
+  only cover the known range and asks for one that keeps going; when it stopped on an error after
+  verification (`ended_in_error`, since history item 59) it gives the same advice and names the stop
+  **without its detail**, because that detail is the program's own stderr and could carry a held-out
+  value (`test_the_note_for_a_run_that_ended_on_an_error_carries_none_of_its_stderr`). It holds timings and a stop reason, never
   a term value, and it comes second so the 10,000-character cut cannot drop it;
 - the first index (offset);
 - **the first `min(30, max(3, ⌊0.6 × count⌋), count − 2)` known terms**. The rest are held out, always at

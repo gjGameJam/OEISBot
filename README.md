@@ -37,7 +37,7 @@ uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\oeisbot setup        # sandbox runtimes in tools/, AppContainer grants, database
 .venv\Scripts\oeisbot sync         # clone oeisdata (about 2.3 GB) and build the candidate table
-.venv\Scripts\python -m pytest     # 1447 tests; proves the sandbox works on this machine
+.venv\Scripts\python -m pytest     # 1561 tests; proves the sandbox works on this machine
 .venv\Scripts\oeisbot run -n 5     # pick and attempt 5 sequences that have PARI programs
 .venv\Scripts\oeisbot review list  # anything found
 ```
@@ -55,16 +55,29 @@ Dashboard: `cd dashboard && npm install && npm run build`, then `.venv\Scripts\o
 Unattended: `.venv\Scripts\oeisbot daemon` runs sessions back to back inside a nightly window
 (22:00 to 08:00 by default) and exits; `oeisbot daemon --stop` and `--status` stop and check it. It
 submits nothing, and it does nothing at all until you have run `oeisbot daemon --arm` once on the
-machine (`--disarm` takes that back). Read [the daemon page](docs/daemon.md) first. On this machine, as
-of 2026-11-25, it is armed and a scheduled task starts it at 22:00 each day; one short watched run was
-started and stopped during its sync that day, and no session had yet run under it (the first night is
-that evening). Until then it was built and tested, never run on real data, and not armed.
+machine (`--disarm` takes that back). Read [the daemon page](docs/daemon.md) first. On this machine it
+has been armed since 2026-11-25 and a scheduled task starts it at 22:00 each day; by 2026-12-01 it had
+run six nights (sessions 13 to 41 in the database, logs in `data/daemon/`), the last two of them
+paused for hours because the drive was nearly full (the daemon pauses under 10 GiB free: from 22:02
+until about 02:13 on the night of 2026-11-29, and from 22:49 to the window's end on the night of
+2026-11-30, by the logs).
 
 ## Status
 
-- All eight build steps from the [design spec](docs/design-spec.md) are implemented, and 1447 tests pass.
-- Built and uncommitted (2026-11-25): a "To submit" page for the dashboard, in four slices, all four
-  built that day. The page lists each result that waits to be submitted by hand, with the lines to
+- All eight build steps from the [design spec](docs/design-spec.md) are implemented, and 1561 tests pass.
+  **Read "pass" as "are collected" for now**: 1561 is what `python -m pytest --collect-only` counts on
+  2026-12-01 with history item 59 in the working tree, and a whole run of them has not been seen to
+  pass, because the tests that launch the sandbox fail while the drive has under 8 GiB free, as it did
+  that day. The last whole run that passed was of 1447 tests, on 2026-11-25.
+- Built on 2026-12-01 and uncommitted (history item 59): a run that ends on an error after verifying
+  is recorded as `ended_in_error` and no longer as a clean `finished`; a gp precision error voids the
+  run's new terms; and a PARI program that computes with real numbers and rounds the result is refused,
+  because reproducing the known terms cannot show that a new term was rounded the right way. One of
+  the nightly results (review #7, A331877) carries a wrong term for exactly that reason and is blocked
+  on the "To submit" page ([strategies](docs/strategies.md#programs-that-make-integers-from-real-number-arithmetic),
+  [operations](docs/operations.md#programs-that-compute-with-real-numbers-history-item-59)).
+- Built on 2026-11-25 and committed on 2026-12-01 (`7687773`, not pushed): a "To submit" page for the
+  dashboard, in four slices. The page lists each result that waits to be submitted by hand, with the lines to
   paste into oeis.org's own forms, the b-file to upload, and two links that open oeis.org. It can
   write three things, all of them to the review's own row: a status (reviewing, submitted, rejected),
   the stored answer of a check of whether the result's new terms are on oeis.org already ("Check
@@ -76,9 +89,8 @@ that evening). Until then it was built and tested, never run on real data, and n
   ([operations](docs/operations.md#submitting-a-result-through-the-to-submit-page)).
 - The sandbox runs on Windows only. A Linux `setrlimit` backend exists but has never run, and the rest
   of the project assumes Windows.
-- Real runs so far (counted 2026-11-25, before the daemon's first night; nights add to them): 207 sequences, 277 program runs, about 18.6 machine-hours, and **one win** —
-  A385331 extended by 18 terms on 2026-09-21, now waiting in a review folder for a human to check.
-  (Two later runs looked like wins and were not: their programs are conjectural, and both reviews are
+- Real runs so far (counted 2026-12-01 by read-only query, after six nights of the daemon; nights add to them): 816 sequences, 926 program runs, about 64.6 machine-hours (207, 277 and 18.6 on 2026-11-25, before the first night). **Seven results wait in review folders for a human**: A385331, extended by 18 terms on 2026-09-21, and six from the nights (A303261, A133380, A054133, A331877, A214033, A379152). Each of the six was vetted by two agents on 2026-12-01; five held, and **A331877's artifact has one wrong term** (its program rounds a real-number result; see the item above).
+  (Two earlier runs looked like wins and were not: their programs are conjectural, and both reviews are
   closed as `rejected` — history items 45 and 49.)
   Nothing has been submitted to OEIS. See
   [known limitations](docs/known-limitations.md#observations-from-real-runs) and

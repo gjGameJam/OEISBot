@@ -24,9 +24,9 @@ from pathlib import Path
 
 from . import config, guard
 from .config import Budgets
-from .strategies import codegen
+from .strategies import codegen, pari
 from .terms import format_bfile
-from .verify import AttemptResult
+from .verify import ALREADY_FAILED_NOTE, AttemptResult, Stop
 
 EXT = {"gp": "gp", "python": "py"}
 INCOMPLETE = ".incomplete"
@@ -114,6 +114,18 @@ def write(result: AttemptResult, attempt_id: int, entry_name: str, budgets: Budg
         notes.append(f"**A term lands below a published bound ({b['bound']}):** {hits}, while the entry says "
                      f"\"{b['quote']}\". Either that search or this program is wrong. Find out which before "
                      "submitting; a term inside a range a human reported empty needs the disagreement resolved.")
+    if result.stop is Stop.ENDED_IN_ERROR or result.detail.endswith(ALREADY_FAILED_NOTE):
+        # the second case: we stopped the run, and the program had failed by itself just before
+        notes.append("**The program stopped on an error after its last term** (see \"Why it stopped\", and "
+                     "`stderr_tail` in `run.json`). A resource limit, such as a stack overflow, leaves the terms "
+                     "before it as they were; any other error is a reason to doubt the last of them. Find out "
+                     "which it was.")
+    if result.program.language == "gp" and (reals := pari.real_arithmetic(result.program.source)):
+        # a program that also rounds is refused before it runs (item 59); this is the rest
+        notes.append(f"**Computes with real numbers** ({', '.join(reals)}). gp works at a fixed precision (38 "
+                     "digits unless the program sets more), and reproducing the known terms does not show that a "
+                     "comparison, a test or a loop bound taken from a real came out right for the new ones. "
+                     "Recompute at a higher precision.")
     warnings = "\n" + "\n\n".join(notes) + "\n" if notes else ""
     total_new_s = sum(t.dt for t in new)
     (folder / "README.md").write_text(f"""# {a}: {len(new)} new term(s), a({first.n})..a({last.n})
@@ -130,7 +142,7 @@ you do not understand. This folder exists so you can decide.
 | New terms | a({first.n})..a({last.n}), largest {max(len(str(abs(t.value))) for t in new)} digits |
 | Time on new terms | {total_new_s:.1f} s wall |
 | Peak memory | {result.peak_mem_bytes / 2**20:.0f} MiB |
-| Why it stopped | {result.stop.value}: {result.detail} |
+| Why it stopped | {result.stop.value}: {result.detail.replace("|", chr(92) + "|")} |
 {warnings}
 ## Before submitting, check
 

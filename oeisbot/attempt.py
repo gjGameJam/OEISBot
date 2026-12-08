@@ -754,6 +754,13 @@ class Runnable:
             # sequences of 26,752 (0.03%), measured 2026-09-26.
             if pari.rejected_as_conjectural(plan.rejected):
                 return "conjectural_program"
+            # The second such key, for the same reason (item 59): a Python translation of
+            # `round(C*intnum(...))` in floats reproduces every known term just as the original did, and
+            # nothing downstream reads a Python program for real arithmetic. The prompt's own header
+            # (`codegen.REAL_ROUNDING_PROGRAMS_NOTE`) can only ask; this stops the draw. A targeted
+            # `oeisbot attempt A... --model` still runs, as for a conjectural entry.
+            if pari.rejected_as_real_rounding(plan.rejected):
+                return "real_rounding_program"
             # the model stage takes it, or records exactly this skip before trying
             return None if known.count >= config.CODEGEN_MIN_KNOWN_TERMS else "too_few_known_terms"
         return plan.nothing_to_run()[0]

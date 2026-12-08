@@ -296,14 +296,17 @@ resume (history item 42). Do not build it without new evidence.
 | `over_prediction` | extend | a new term ran past `max(10 s, 2 × high estimate)` of a trusted projection | no |
 | `extend_budget` | extend | `extend_wall_s` used up | no, but counts as a dead end if nothing new was found and the job had at least 80% CPU, for runs with an extension time no larger than the one it used up |
 | `max_new_terms` | extend | enough new terms | n/a |
-| `finished` | extend | program ended after verification, cleanly or not (new terms before the exit still count) | n/a |
+| `finished` | extend | the program ended by itself after verification with no sign of a failure: no error reported by the runner, an exit code of 0 (or none the system could give), and for a gp program nothing on stderr that `verify.gp_error` reads as an error. New terms before the exit count. Until history item 59 (2026-12-01) this was every end after verification, "cleanly or not" | n/a |
+| `ended_in_error` | extend | the program ended by itself after verification **because it failed** (since history item 59, 2026-12-01; [below](#a-run-that-ended-on-an-error-after-verification-ended_in_error)): the runner reported an error, the exit code was not 0, or gp printed an error and gave up on the file (gp still exits 0). The detail names the error. New terms before it count, **except after a gp precision error, which voids every new term of the run and takes this name whatever else had stopped it** | **no, and not a dead end**: outside `db.DETERMINISTIC_FAILURES` and matched by no clause of `db.is_dead_end`, exactly as `finished` was. Unlike `interrupted` it is counted by the selection's failure penalty when the outcome is `verified` or `failed`, and held back by the daemon's cooldown, as a `finished` row is |
 
 "Deterministic" failures are what `db.is_dead_end` refuses to repeat for the same program and the same
 number of known terms. A verified `infeasible` run with no new terms is also refused, unless the new run
 has a larger `extend_wall_s` or `mem_bytes` than the budgets stored in that attempt's `extra`; an attempt
 without stored budgets never counts. A verified `extend_budget` run with no new terms is refused too,
 unless the new run has a larger `extend_wall_s` than the one stored (memory is not compared: running out
-of memory ends a run as `memory_cap`, or as `finished` when gp's stack overflows, never as
+of memory ends a run as `memory_cap`, or, when gp's own stack overflows after verification, as
+`ended_in_error` since history item 59 (`finished` until then; attempt #886 is such a row, stored as
+`finished` on 2026-11-30), never as
 `extend_budget`); it counts only if the job's CPU time was at least 80% of its wall time
 (`db.EXTEND_DEAD_END_MIN_CPU_SHARE`; the nine real runs had 93–99%), so an extension spent on a busy
 machine does not make a dead end. A `verify_timeout` run is refused unless the new run has a
@@ -330,11 +333,118 @@ When the harness itself did not stop the run, the sandbox status decides the rea
 `memory_cap`, `cpu_cap`, `disk_cap`, `output_cap` and `launch_error` map to the stop of the same name;
 `callback_error` (our own callback raised, since 2026-09-30) maps to `harness_error`.
 The sandbox's own `stopped` status (a program trying to start a child process) has no mapping. The job
-is terminated with exit code 1, so the attempt is recorded as `crash` ("exit code 1"), or as `finished`
-after verification, and the child-process reason is lost; any exit after verification → `finished` (even a crash; its
-error text is not kept in the detail); `@ERR` or a non-zero exit before verification → `crash` (detail
+is terminated with exit code 1. Before verification the attempt is recorded as `crash` ("exit code 1"
+and the stderr tail) and the child-process reason is lost, as it always was; after verification it is
+`ended_in_error` and, since history item 59, the sandbox's reason is the detail
+(`test_which_reason_an_error_ending_gives_and_in_which_order` in `tests/test_endings.py`). An end after
+verification is `ended_in_error` when the program failed and `finished` when it did not (next
+section; until item 59 every such end was `finished`, even a crash, and its error text was not kept);
+`@ERR` or a non-zero exit before verification → `crash` (detail
 from `@ERR`, or the exit code and last three stderr lines); a zero exit before it → `incomplete`
 (detail: how many terms came out, then those same three stderr lines when the program said anything).
+
+### A run that ended on an error after verification (`ended_in_error`)
+
+History item 59 (2026-12-01; uncommitted when this was written). Everything here is read from
+`Harness._result` and the helpers above it in `oeisbot/verify.py`, and each sentence has a test in
+`tests/test_endings.py`, which drives `_result` in memory. **Nothing here was confirmed by running gp**:
+the sandbox refuses to run with under 8 GiB free on the drive and it had under 2 that day. The stderr
+texts the tests use are taken from what attempts #741 and #886 left in their artifacts' `run.json`
+(`run.stderr_tail`, read 2026-12-01: #741's is the test's text line for line, #886's has two more
+`in function a` lines the test leaves out; both runs have `exit_code` 0), and the
+message templates are the item's reviewer's reading of the strings in `tools\pari\gp.exe`
+(`data/item59/review.md`).
+
+**Why it exists.** gp prints an error, skips the rest of the file and exits 0, so the exit code said
+nothing and the row said `finished: program ended after verification`. Attempt #741 (A331877) was
+stopped that way by `round: precision too low in roundr` with a wrong a(37) already emitted, and attempt
+#886 (A379152) by `binomial: the PARI stack overflows !`. Both rows are in the database as `finished`
+(read-only query, 2026-12-01); the code does not rewrite stored rows.
+
+**When a run is `ended_in_error`.** All of these must hold: the harness did not stop the run itself;
+the sandbox's status maps to no stop of its own (`_STATUS_TO_STOP`); every known term had been
+reproduced (`verified_at` is set); and at least one of
+
+1. the runner reported an error (`Harness.child_error`, the text of an `@ERR` line);
+2. the exit code is neither 0 nor missing (`res.exit_code not in (0, None)`; a code the system could not
+   give is not a failure);
+3. the program is a gp program and `verify.gp_error(res)` is true.
+
+Otherwise the end is `finished`, as before. A Python program's stderr is never read for gp's signs.
+
+**`gp_error` reads the sandbox's stderr tail** (the last 64 KiB) and is true on either of two signs: a
+line that, stripped, starts with `... skipping file` (`GP_GAVE_UP`, what gp prints when an error makes
+it abandon the script), or an error line. An error line starts with exactly two spaces, then `***`,
+then white space and something more (`_GP_STARRED`); is not a rule of `*^-_=~` and spaces alone (gp
+underlines the offending call); and does not hold the word `warning` in any case or the words
+`collecting garbage in` (`_GP_NOT_AN_ERROR`: `*** Warning: increasing stack size`, `*** user warning:`,
+and what a raised `debugmem` prints). gp's debug output starts at the margin (`*** p = 7`) and is not
+read as an error. **What it cannot see**: a program that catches its own error (`iferr(..., E, quit)`)
+ends cleanly as far as this can tell; and a program that prints such a line to stderr itself only gets
+its own run called an error.
+
+**The detail** is `program stopped on an error after verification: ` followed by the first of these
+that is not empty, in this order:
+
+1. the runner's error (`child_error`);
+2. the sandbox's own reason (`res.stop_reason`): a program it stopped for starting a child process
+   leaves with exit code 1 and nothing of its own to say;
+3. for gp, `_gp_error_text`: from the last line that *names* the error (an error line that is not one
+   of the lines saying where it happened: `at top-level`, `in function`, `in anonymous function`,
+   `[...] at`) to the end, without the line that abandons the file, at most three lines, each cut to
+   `STDERR_LINE_CHARS` and joined with `" | "`. The plain tail loses the error for a stack overflow,
+   which is followed by two more lines and the abandoning one; for #886's stderr this gives `***
+   binomial: the PARI stack overflows ! | current stack size: 5153960768 (4915.200 Mbytes) | [hint] you
+   can increase 'parisizemax' using default()`. With no naming line left in the tail it is the plain
+   tail;
+4. the stderr tail (`_stderr_tail`, [below](#the-stderr-tail-in-a-detail));
+5. `exit code N`.
+
+The detail is therefore **the program's own words**, which matters for where it may go (the model's
+note, below). `ended_in_error` is not in `_TAIL_STOPS`: its detail already carries the tail.
+
+**The precision case voids the new terms, and overrides any stop.** After the stop is decided, for a
+verified gp run only, `gp_lost_precision(res)` looks for an error line matching `precision too low in `
+(gp's template is `precision too low in %Ps.`, filled with `roundr`, `truncr` or `floorr`, by the
+reviewer's reading of the binary). If there is one, **every record of kind `new` becomes `void`**, the
+stop becomes `ended_in_error` **whatever it was** (a stop of our own such as `max_new_terms`, a sandbox
+cap, and `interrupted` too), and the detail is `program stopped on an error after verification:
+<_gp_error_text>; its new terms are void: integers taken from reals whose precision ran out`
+(`verify.PRECISION_VOID_NOTE`). With no new term left the outcome is `verified`, not `extended`: no
+re-check runs, no artifact is written and no review opens. This error, unlike a stack overflow, says the
+program takes integers from reals at a precision that has just run out, so the terms emitted on the way
+there cannot be told from wrong ones (#741's wrong term came three terms before gp gave up). **It only
+ever takes results away, never the reverse**: nothing un-voids a term. A stop of ours that came first
+does not save the terms, because the output readers go on draining after a halt and the program can have
+died before the harness reached the line that halted it.
+
+**A stop of our own keeps its name when gp had already failed.** Still for a verified gp run: when the
+stop is anything other than `ended_in_error` and `gp_error(res)` is true, the stop is unchanged (it
+decides what the row means to `db.is_dead_end`) and the detail gains the fixed words
+`verify.ALREADY_FAILED_NOTE`, `; the program had already stopped on an error of its own`, at its end.
+Fixed words on purpose: the detail of such a stop can reach a model prompt, which must never carry text
+the program wrote. The artifact's README and the "To submit" card read that ending
+(`detail.endswith(...)`) to warn as they do for `ended_in_error`; `oeisbot/submission.py` spells the
+constant a second time because it may import nothing that can start a program, and
+`tests/test_submission.py` asserts `submission.ALREADY_FAILED_NOTE == verify.ALREADY_FAILED_NOTE`.
+
+**It is not a dead end.** Like `finished`, it is outside `db.DETERMINISTIC_FAILURES` and no clause of
+`db.is_dead_end` matches it (`test_ended_in_error_retires_nothing`,
+`test_a_verified_run_that_ended_in_error_is_no_dead_end_in_the_table`). A verified run of this kind with
+no new term is therefore held back by the daemon's cooldown and then run again, although the same error
+will usually recur: [known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59)
+records that as an open question.
+
+**What the model is told.** `codegen.slow_program_note` gives a run that stopped as `ended_in_error` the
+same advice as `finished` (the program may only cover the known range; write one that keeps going) and
+names the stop **without its detail**: the detail is the program's stderr, and an entry's
+`error("a(20) = ", v)` would put a held-out value in the prompt. Every other stop still passes its
+detail, which is ours.
+
+**Where a person sees it.** The artifact's README gains a warning paragraph, and its "Why it stopped"
+row escapes `|` so that a detail joined with `" | "` cannot break the table
+([data and schema](data-and-schema.md#artifact-folders)); the "To submit" card gains the flag
+`ended_in_error` ([dashboard](dashboard.md#what-the-card-says-about-a-result-flags-and-blocks)).
 
 ### The stderr tail in a detail
 

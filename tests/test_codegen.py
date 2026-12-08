@@ -112,6 +112,30 @@ def _entry_with_pari(program: str, extra_lang: str = ""):
     return parse("\n".join(lines) + "\n")
 
 
+def test_a_program_that_rounds_a_real_is_offered_under_its_own_header_not_as_correct():
+    """Item 59's review. "Existing programs (correct, possibly slow)" is no truer of a program that makes
+    integers from real arithmetic than of a conjectural one, and a translation into floats would agree
+    with the known terms for the same reason the original did. The model keeps the method and is told
+    what not to copy."""
+    known = fib_known(10)
+    text = codegen._context(_entry_with_pari("a(n) = round(Pi*n^2)"), known)
+    assert "Existing programs (correct" not in text
+    assert codegen.REAL_ROUNDING_PROGRAMS_NOTE in text and "round(Pi*n^2)" in text
+    assert text.index(codegen.REAL_ROUNDING_PROGRAMS_NOTE) < text.index("round(Pi*n^2)")
+    assert "do NOT translate them into floating point" in codegen.REAL_ROUNDING_PROGRAMS_NOTE    # the wording is the protection
+    # a block that is both goes under the author's own word, once
+    both = codegen._context(_entry_with_pari("a(n) = round(Pi*n^2) \\\\ conjectured"), known)
+    assert codegen.CONJECTURAL_PROGRAMS_NOTE in both and codegen.REAL_ROUNDING_PROGRAMS_NOTE not in both
+    assert both.count("round(Pi*n^2)") == 1
+    # real arithmetic with nothing rounded is still a program the PARI stage runs, and is listed as before;
+    # another language beside a refused PARI block keeps its place
+    plain = codegen._context(_entry_with_pari("a(n) = if(sqrt(n) > 2.5, 1, 0)"), known)
+    assert "Existing programs (correct, possibly slow)" in plain and codegen.REAL_ROUNDING_PROGRAMS_NOTE not in plain
+    mixed = codegen._context(_entry_with_pari("a(n) = round(Pi*n^2)", extra_lang="[n: n in [1..10]];"), known)
+    correct, _, rounding = mixed.partition(codegen.REAL_ROUNDING_PROGRAMS_NOTE)
+    assert "[n: n in [1..10]]" in correct and "round(Pi*n^2)" in rounding and "round(Pi*n^2)" not in correct
+
+
 def test_a_conjectural_program_is_offered_under_an_honest_header_not_as_correct():
     """"Existing programs (correct, possibly slow)" is a lie for a program its own author disclaims: the
     model would be invited to reproduce a conjectural closed form in Python, where no disclaimer
@@ -232,7 +256,7 @@ def test_every_stop_that_can_retry_is_classified():
     # SEARCHED_BOUND is one of them: it is only ever raised after every known term has been reproduced,
     # so the run is a success that declined to extend, and there is nothing to advise a retry about
     after_verification = {Stop.VERIFIED_ONLY, Stop.INFEASIBLE, Stop.OVER_PREDICTION, Stop.EXTEND_BUDGET,
-                          Stop.MAX_NEW_TERMS, Stop.FINISHED, Stop.SEARCHED_BOUND}
+                          Stop.MAX_NEW_TERMS, Stop.FINISHED, Stop.ENDED_IN_ERROR, Stop.SEARCHED_BOUND}
     unclassified = [s for s in Stop if s not in after_verification
                     and s is not Stop.WRONG_TERM                      # the one intended fall-through
                     and codegen.retry_guidance(s) == codegen.DEFINITION_GUIDANCE]
@@ -848,4 +872,20 @@ def test_members_out_of_order_after_verification_void_the_new_terms():
     code = "def members(work):\n    yield from [2, 3, 5, 7, 11, 13, 17]\n    raise RuntimeError('out of ideas')\n"
     r = run_attempt(Program("python", code, "test", "python:model",
                             script=code + codegen.MEMBERS_DRIVER.format(first=1)), known, FAST)
-    assert r.stop is Stop.FINISHED and [(t.n, t.value) for t in r.new_terms] == [(6, 13), (7, 17)]
+    # since item 59 the ending is named for what it was; the terms before it stand as they did
+    assert r.stop is Stop.ENDED_IN_ERROR and "out of ideas" in r.detail
+    assert r.outcome == "extended" and [(t.n, t.value) for t in r.new_terms] == [(6, 13), (7, 17)]
+
+
+def test_the_note_for_a_run_that_ended_on_an_error_carries_none_of_its_stderr():
+    """Item 59. The detail of `ended_in_error` is the entry program's own stderr, and this note goes to
+    the model, whose prompt must never carry a held-out value: an entry's `error("a(20) = ", v)` would
+    put one there. Only the fact that it stopped on an error goes through."""
+    v = codegen.VerifiedRun("A999999 %o (PARI) block 1", 20, Stop.ENDED_IN_ERROR.value,
+                            "program stopped on an error after verification: *** user error: a(20) = 6765", 7, 1.5)
+    note = codegen.slow_program_note(v)
+    assert "6765" not in note and "user error" not in note
+    assert "stopped on an error before a further term (ended_in_error)" in note
+    assert "already reproduces all 20 known terms" in note
+    done = codegen.VerifiedRun(v.origin, 20, Stop.FINISHED.value, "program ended after verification", 7, 1.5)
+    assert "It may only cover the known range" in codegen.slow_program_note(done)

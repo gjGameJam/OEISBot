@@ -155,8 +155,14 @@ with `--model` the model stage runs next and is told the entry's program is corr
   writes the program files in text mode, which on Windows turns line ends into CRLF, while the recorded
   hash is of the program as it ran. (The run file in `data/runs/` is written byte for byte since
   2026-09-19.) Found by the offer-C audit; not changed.
-- **A crash after verification is recorded as `finished`.** `Harness._result` does not keep the error
-  text when a program errors after producing new terms. The terms themselves are valid.
+- **(Fixed 2026-12-01, history item 59) A crash after verification was recorded as `finished`.**
+  `Harness._result` did not keep the error text when a program errored after producing new terms, and
+  this line added "The terms themselves are valid", which attempt #741 showed to be false for one kind
+  of error: gp's `precision too low in roundr` came three terms after a wrong a(37). Such a run is now
+  `ended_in_error` with the error in its detail, and a precision error voids its new terms
+  ([verification](verification-and-estimation.md#a-run-that-ended-on-an-error-after-verification-ended_in_error));
+  rows stored before that date keep `finished`. What the fix leaves open is
+  [below](#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59).
 - **Re-checks overwrite the b-file cache with the live copy.** If the live b-file differs from the
   snapshot's LFS pointer, the next `fetch` for that sequence re-downloads until the next sync.
 - **`verified` outcomes count as failures** in the selection penalty, the same as `failed`.
@@ -181,9 +187,10 @@ with `--model` the model stage runs next and is told the entry's program is corr
   because the row does not record which of the two reasons decided it. Keying them separately would need
   a new `extra` field; not done.
 - **Trying to start a child process is recorded as a plain crash.** The sandbox stops the job with
-  status `stopped`, which the harness does not map to a stop reason. The attempt becomes `crash`
-  ("exit code 1"), or `finished` after verification, and the "tried to start a child process" reason
-  is lost.
+  status `stopped`, which the harness does not map to a stop reason. Before verification the attempt
+  becomes `crash` ("exit code 1") and the "tried to start a child process" reason is lost. After
+  verification it was `finished` until history item 59 (2026-12-01) and is `ended_in_error` since,
+  with the sandbox's reason as its detail.
 - **`bad_index` after verification marks the program a dead end** even though the run verified and its
   earlier new terms count.
 - **A verify timeout on a busy or sleeping machine becomes a dead end.** `db.is_dead_end` refuses a
@@ -1103,7 +1110,7 @@ in isolated homes, except where it says it was observed on 2026-11-25.
   The mirror exists here; on a new machine run `oeisbot sync` by hand first.
 - **The heartbeat's `session` field is always null**: it is written but never set to a session id. Its
   `synced_at` holds the mirror's last pull, not `meta.synced_at`, wherever the two differ. **(Fixed
-  2026-11-25, uncommitted.)** In the committed code, `11f027e`, the field appears only once a pick has
+  2026-11-25; in commit `7687773` since 2026-12-01.)** In the code of `11f027e`, the field appears only once a pick has
   started, so `--status` on a running daemon said `mirror last synced unknown` during the sync and
   until the night's first pick (`daemon.describe`; seen by the user on 2026-11-25, when
   `meta.pulled_at` was 15 minutes old). In the working tree `Daemon.run` gives the first beat of a
@@ -1320,7 +1327,7 @@ the code that day unless it says otherwise. The first six were left by the slice
 
 ### The stored live check
 
-History item 58, Part B, slice 2 (2026-11-25, uncommitted): `oeisbot/livecheck.py`, the three live
+History item 58, Part B, slice 2 (2026-11-25; commit `7687773` since 2026-12-01, not pushed): `oeisbot/livecheck.py`, the three live
 columns and the status `published` in `oeisbot/db.py`, `scripts/migrate_reviews_partB.py`, the
 daemon's nightly review check, `oeisbot review check ID` and the checked close
 ([pipeline](pipeline.md#the-stored-live-check-oeisbotlivecheck),
@@ -1480,7 +1487,7 @@ how.
 
 ### The dashboard's three writes and the "To submit" page
 
-History item 58, Part B, slices 3 and 4 (2026-11-25, uncommitted): the three POST routes in
+History item 58, Part B, slices 3 and 4 (2026-11-25; commit `7687773` since 2026-12-01, not pushed): the three POST routes in
 `oeisbot/dashboard/app.py`, `set_review_status`'s `only_from` and `append_note` and the age rule of
 `publish_review` in `oeisbot/db.py`, and the page (`dashboard/src/submit.ts`,
 `dashboard/src/submitview.tsx`). References: [dashboard](dashboard.md#safety-properties) and
@@ -1610,6 +1617,104 @@ is named. Version numbers of browsers are the reviewer's and were not checked.
   as equivalent: it survives only because the middleware has a second, older `Sec-Fetch-Site` check
   behind `write_refusal`, so **if that older check is ever removed, the removed mutant becomes a real
   hole** (the comment in `mutants_partB.py` says so).
+
+### How a run's ending is recorded, and programs that round a real (history item 59)
+
+History item 59 (2026-12-01; uncommitted when this was written): the stop `ended_in_error` and the
+precision void in `oeisbot/verify.py`, the refusal `pari.rounds_a_real` with its model-side header and
+pool key, and the README warnings and the card's block and two flags. References:
+[verification](verification-and-estimation.md#a-run-that-ended-on-an-error-after-verification-ended_in_error),
+[strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic),
+[dashboard](dashboard.md#what-the-card-says-about-a-result-flags-and-blocks). The record is
+`data/item59/review.md`. What it does not cover:
+
+- **Nothing about gp's behaviour was confirmed by running gp, and the sandbox tests of this item have
+  not run.** The sandbox refuses to start with under 8 GiB free on the drive
+  (`reserve_disk_bytes`), and on 2026-12-01 `C:` had under 2 GiB by the building session's account
+  (4.0 GiB by `df` when this page was written). So: what the error lines look like is known from two
+  stored runs (#741, #886) and from the reviewer's reading of the strings in `gp.exe`, not from a run
+  made for the purpose; whether `\` on a real past its precision raises or returns a wrong integer,
+  whether `x^(1/2)` is exact on perfect powers and whether `Pi()` parses are unchecked; and **there
+  has been no whole-suite pass with item 59 in the tree**. The last whole run, by the building
+  session's account, was 1451 passed and 104 failed of the 1555 tests then collected, the failures
+  being the sandbox tests (the disk) and the documentation guards; six tests were added after it and
+  1561 are collected now, and no whole run has been made since. Which of the item's own tests were
+  among the 1451 was not handed over and could not be re-run for this page. By reading them: none of
+  the item's new tests launches a program (they drive `Harness._result`, `pari`, `codegen._context`,
+  `submission.assemble` and `artifact.write` in memory, and the pool test in `tests/test_attempt.py`
+  stops at a refusal), so the full disk should not fail them; but `tests/test_attempt.py` is marked
+  `sandbox` as a module and is skipped whole wherever the runtimes are not set up, which is why the
+  mutation check's copy could not judge the pool key. That one test was seen to fail with the key's
+  condition forced off, in the real tree, by a stand-in pytest plugin (the building session's account;
+  see [development](development.md#the-mutation-check-of-history-item-59)).
+- **A program that swallows its own error is not seen.** `iferr(..., E, quit)` ends cleanly as far
+  as `verify.gp_error` can tell, and the run is `finished`. That is the program's choice; nothing
+  reads the program for `iferr`.
+- **A program that prints an error-shaped line to stderr itself** (two spaces, `***`, text) gets its
+  own run called `ended_in_error`, and one that prints `precision too low in ` so gets its own new
+  terms voided. It can only cost that program its result.
+- **Real arithmetic the lists do not name is not seen.** The lists are fixed
+  (`pari._REAL_FUNCTIONS`, 41 names; three constants; the literal, root and precision patterns). A
+  real-valued function not on the list, a user function that returns a real computed in another
+  part, and three spellings measured at zero hits in the corpus and left unread: `Pi()`, a comment
+  between a name and its parenthesis (`sqrt /* c */ (n)`), and a function passed by name
+  (`apply(sqrt, v)`) (`data/item59/review.md`, findings L4 and L5). Also unread on purpose: the bare
+  exponent literal `1e6` (measured as loop bounds) and the wider `^(a/b)`.
+- **`contfrac` and `bestappr` on a rational are exact, and are refused whenever a real marker is
+  anywhere in the part**; with no marker they are not refused, whatever they are given. The rule
+  does not read arguments.
+- **A real used only as a loop bound or in a comparison is flagged, not refused** (17 entries by the
+  reviewer's count; 112 entries compute with reals and are not refused, `data/item59/measure.txt`).
+  A loop bound one too low drops a term silently, and the known terms cannot show it. The README
+  warning and the card's `real_arithmetic` flag say so; nothing stops the run or the card.
+- **Python and model programs are not read for floats at all.** `rounds_a_real` and
+  `real_arithmetic` implement GP's syntax and are called for gp programs only: a model program that
+  uses `math.sqrt` or floats gets no flag and no block. The protection on that side is the prompt
+  header (which can only ask) and leaving the sequence out of the `--model` draw; a targeted `oeisbot
+  attempt A... --model` runs the model all the same, and a sequence with no PARI program at all never
+  meets the rule.
+- **The rule over-reaches, knowingly.** Both signs anywhere in one part refuse it. By the reviewer's
+  reading (`data/item59/review.md`): of the first 75 refused parts, 9 feed the rounded real only
+  into a bound or a size and 2 are exact after all; of the 36 entries integer division adds, 10
+  divide integers beside a real elsewhere. 123 entries have a refused part on the mirror of
+  2026-12-01, 109 with every PARI part refused (`data/item59/measure.txt`); in the `--model` pool 119
+  sequences were left out under `real_rounding_program` that day (`oeisbot queue --all --limit 0`).
+  How much of the PARI pool's fall from 3,367 to 2,834 since 2026-11-25 is this rule cannot be read
+  from the two `queue` lines: the nights' new rows and syncs moved it too, and a refused sequence is
+  counted under `no_supported_program` with the rest.
+- **A verified `ended_in_error` run with no new term is cooled and run again, like `finished`. An
+  open question.** It is no dead end (`db.DETERMINISTIC_FAILURES` does not hold it and no clause of
+  `db.is_dead_end` matches), so after the daemon's cooldown the same program runs again and, for an
+  error that is a property of the program (a table read past its end, an `error("too slow")`, a
+  precision that runs out at the same term), ends the same way. Making it a dead end would retire a
+  program for a stack overflow that a larger memory budget might pass; nobody has measured which is
+  commoner. Left as `finished` was; raised by the item's first reviewer and not decided.
+- **The precision void renames an `interrupted` run.** `gp_lost_precision` overrides whatever stopped
+  the run, the daemon's own stop included, so such a row is `ended_in_error` and is cooled, where an
+  `interrupted` row is not. Read from `Harness._result`; no test covers that combination.
+- **Rows and folders from before 2026-12-01 are not rewritten.** Attempts #741 and #886 stay
+  `finished: program ended after verification` in the database and in their READMEs, so review #9's
+  card (A379152, a run that died on a stack overflow) carries no `ended_in_error` flag; its one new
+  term is correct by the vetting of 2026-12-01. A query or a reader looking for runs that ended on an
+  error must know that `finished` meant both until that date.
+- **The card's block has no exit, and today it can only hit review #7.** Nothing on the page lifts
+  it; the person rejects the review or submits by hand from recomputed values
+  ([operations](operations.md#a-card-blocked-because-its-program-rounds-a-real)). For a hand-made
+  folder whose executed file rounds and whose program file only computes with reals, the block and
+  the `real_arithmetic` flag both appear (finding L7, left).
+- **The Review inbox does not repeat the two new warnings.** `/api/reviews` and the inbox were not
+  changed by the item (`oeisbot/dashboard/app.py` is not in its diff): "computes with real numbers"
+  and "stopped on an error" are in the artifact's README and on the "To submit" card only.
+- **The README's "Peak memory" is not the job's peak for a gp run.** It is
+  `AttemptResult.peak_mem_bytes`, which for gp is the largest memory figure the driver reported on a
+  term line (gp commits its whole `parisizemax` at start, so the job's commit peak says nothing about
+  use). Both #741's and #886's READMEs say `8 MiB`, while their `run.json` records a job peak of
+  5,167,632,384 and 5,662,552,064 bytes and #886 died of a stack overflow at a stack of 5,153,960,768
+  bytes (its stderr). A reader of the README alone would not guess the run ended at the memory
+  ceiling. Not changed by the item.
+- **The mutation check has one mutant it could not judge on the copy** (the pool key in
+  `attempt.py`), and `data/item59/literals.txt` does not hold the `1e6` count the code's comment
+  cites it for; both are in [development](development.md#the-mutation-check-of-history-item-59).
 
 ## Observations from real runs
 

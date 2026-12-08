@@ -74,6 +74,9 @@ def form_bucket(cands, rejected) -> str:
         # flagged parts define a perfectly good a(n) or predicate and are refused for what their
         # author said about the program, not for its shape (item 47)
         return "author calls it conjectural (refused)"
+    if pari.rejected_as_real_rounding(rejected):
+        # refused for what its arithmetic is, not for its shape (item 59)
+        return "rounds a real-number result (refused)"
     return "no usable function (unsupported)"
 
 

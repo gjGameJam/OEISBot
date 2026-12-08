@@ -66,6 +66,78 @@ SEARCH_BOUND = 1000
 # 86 is a real known term of A162762. `re.I` already covers upper case, so [a-z] loses nothing.
 _CONJECTURAL = re.compile(r"conjectur[a-z]*|heuristic[a-z]*|unproved|unproven|not proved", re.I)
 
+# A program that turns a REAL-NUMBER result into an integer. gp computes with reals at a working
+# precision (38 significant digits unless the program asks for more), so `round(C*intnum(...))` is the
+# nearest integer to an approximation, and it is right only while the approximation's error stays below
+# the distance to the next half-integer. Reproducing the known terms cannot show that: they are the
+# small ones, where there are digits to spare, and the new terms are where the digits run out. Attempt
+# #741 (A331877, 2026-11-29) reproduced 15 of 15 known terms and then emitted a(37) one too high, with
+# a(38) and a(39) right only by luck, before gp refused to round a(40) at all; two independent
+# recomputations at 130 and 220 digits agree on the correct value. The user chose the refusal on
+# 2026-12-01 (item 59), over a second run at double precision (which a constant typed with 42 digits
+# defeats: both runs are then wrong alike) and over a warning alone.
+#
+# Like `conjectural` this never judges a term: it only stops a run. Unlike it, it reads LIVE CODE, not
+# comments. Every word of a rejection's reason comes from the fixed lists and constants below, so
+# nothing the program wrote can ride along in it (one listed name, `eint1`, has a digit of its own).
+#
+# WHAT COUNTS AS REAL ARITHMETIC: a call of a function that returns a real for an exact argument, one
+# of the real constants, a literal with a decimal point, a root written as a power (`n^(1/2)`,
+# `x^(1+1/n)`), or the program setting a real precision, which only a program computing with reals
+# does. `sqrtint`, `logint`, `sqrtnint` and `znlog` are exact and are other names.
+#
+# WHAT COUNTS AS TURNING SOMETHING INTO AN INTEGER: `round`, `floor`, `ceil`, `truncate`; integer
+# division, `\` and `\/`, which on a real is the same floor in another spelling (A050808's
+# `ispseudoprime(exp(n)\1)` beside A059303's `isprime(floor(exp(k))+1)`); and `contfrac` and `bestappr`,
+# whose integers come from the real they are given. On an exact argument all of these are exact, and
+# the rule does not ask what the argument is: both signs anywhere in one part refuse it. Deciding
+# whether they meet would be inferring a fact the text does not state, the kind of static check item
+# 46 measured and threw away.
+#
+# THE PRICE, measured on 2026-12-01 (data/item59/measure.txt, and the item's reviewer's reading of
+# every refused part in data/item59/review.md): of the first 75 refused entries, 64 feed a rounded real
+# into a term or a decision, 9 only into a bound or a size where one off changes no term, and 2 are
+# exact after all; of the 36 that integer division adds, 26 divide a real and 10 divide integers in a
+# part that has a real elsewhere. No text-stated rule separates those, so they are refused together.
+# Re-measure before narrowing or widening a list: tests/test_pari.py pins both tuples and every
+# pattern.
+_REAL_FUNCTIONS = ("intnum", "intnumromb", "sumnum", "suminf", "prodinf", "prodeuler", "sumalt", "sumpos",
+                   "solve", "zeta", "log", "exp", "sqrt", "sqrtn", "gamma", "lngamma", "psi",
+                   "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+                   "besselj", "besselk", "eint1", "lambertw", "agm", "polroots", "polrootsreal",
+                   "erfc", "dilog", "polylog", "lfun",
+                   # added by the item's review, each with live uses in the corpus that day: a rank
+                   # decided numerically (9 entries), Euler products and sums (2 and 3), zeros (1)
+                   "ellanalyticrank", "prodeulerrat", "sumeulerrat", "lfunzeros")
+_REAL_CONSTANTS = ("Pi", "Euler", "Catalan")
+_ROUNDING_FUNCTIONS = ("round", "floor", "ceil", "truncate", "contfrac", "bestappr")
+_REAL_CALL = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(_REAL_FUNCTIONS) + r")\s*\(")
+# a constant is a bare name: `Catalan(n) = ...` is somebody's function
+_REAL_CONSTANT = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(_REAL_CONSTANTS) + r")(?![A-Za-z0-9_]|\s*\()")
+# 1.5, 1. and .5, with or without an exponent, and 1e-3; never the `..` of a range, a member access
+# (`x.pol`), or part of a name. NOT the bare exponent form: `1e6` is a real to gp, but of its 294 uses
+# in the corpus (counted on 2026-12-01 while the form was still read; the count and the sample are in
+# data/item59/review.md) the sample is loop bounds throughout (`forprime(p=2, 1e9, ...)`), where it
+# decides how far a loop runs and never a term's value
+_REAL_LITERAL = re.compile(r"(?<![\w.])\d+\.\d+(?:[eE][+-]?\d+)?(?![\w.])"
+                           r"|(?<![\w.])\d+\.(?:[eE][+-]?\d+)?(?![\w.])"
+                           r"|(?<![\w.])\.\d+(?:[eE][+-]?\d+)?(?![\w.])"
+                           r"|(?<![\w.])\d+[eE]-\d+(?![\w.])")
+# `^(1/` and `^(1+1/`: the only exponent shapes that state a root in the text. The wider `^(a/b)` is
+# exact in 8 of its 21 entries (`p^(e/2)` with e even, `Mod(d,k)^(k/d)`), so it is not read
+_REAL_ROOT = re.compile(r"\^\s*\(\s*(?:1\s*\+\s*)?1\s*/")
+_REAL_PRECISION = re.compile(r"(?<![A-Za-z0-9_])(?:realprecision|realbitprecision|localprec|localbitprec)(?![A-Za-z0-9_])"
+                             r"|^[ \t]*\\ps?\b", re.M)
+_TO_INTEGER = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(_ROUNDING_FUNCTIONS) + r")\s*\(")
+# `\` or `\/` used as an operator: something stands before it on its line (a `\p 50` directive starts
+# its line) and something after it (a trailing `\` continues a line). `\\` is a comment and is masked.
+_INTEGER_DIVISION = re.compile(r"(?<=[^\s\\])[ \t]*\\/?(?![\\\r\n])(?=[ \t]*\S)")
+DECIMAL_LITERAL = "a decimal literal"
+FRACTIONAL_EXPONENT = "a fractional exponent"
+PRECISION_SETTING = "a precision setting"
+INTEGER_DIVISION = "integer division"
+REAL_PHRASES = (DECIMAL_LITERAL, FRACTIONAL_EXPONENT, PRECISION_SETTING)     # markers that are not names
+
 # A name carrying an OEIS A-number, used as a function or a vector: A007947(n), a147798[n], and -- since
 # 2026-09-30 (item 51) -- helpers named around one, is_A178751(n) and a375301_row(n), which live in
 # another entry just as often. The WHOLE identifier is captured and compared against the block's own
@@ -366,6 +438,46 @@ def conjectural(text: str) -> str | None:
     return m.group(0).lower() if m else None
 
 
+def real_arithmetic(text: str) -> list[str]:
+    """What in this program's live code computes with real numbers: the names of the functions and
+    constants, and `DECIMAL_LITERAL`, sorted. Empty for a program that is exact as far as this can tell.
+    Comments and strings are not read (see `_REAL_FUNCTIONS` for what is and is not on the lists)."""
+    mask = code_mask(text)
+    found = {m.group(1) for rx in (_REAL_CALL, _REAL_CONSTANT) for m in rx.finditer(text) if mask[m.start(1)]}
+    for rx, phrase in ((_REAL_LITERAL, DECIMAL_LITERAL), (_REAL_ROOT, FRACTIONAL_EXPONENT),
+                       (_REAL_PRECISION, PRECISION_SETTING)):
+        if any(mask[m.start()] and mask[m.end() - 1] for m in rx.finditer(text)):
+            found.add(phrase)
+    return sorted(found)
+
+
+def rounds_a_real(text: str) -> tuple[str, list[str]] | None:
+    """(how it makes an integer, what real arithmetic it has) if this program both computes with reals
+    and turns something into an integer; None otherwise. The first is a name from `_ROUNDING_FUNCTIONS`
+    or `INTEGER_DIVISION`, whichever comes first in the text; the second is `real_arithmetic`'s list.
+
+    The two are not required to meet in one expression (see `_REAL_FUNCTIONS`' comment for why, and for
+    what it costs), so a caller must not say that the one is applied to the other: only that the program
+    has both."""
+    reals = real_arithmetic(text)
+    if not reals:
+        return None
+    mask = code_mask(text)
+    hits = [(m.start(1), m.group(1)) for m in _TO_INTEGER.finditer(text) if mask[m.start(1)]]
+    hits += [(m.start(), INTEGER_DIVISION) for m in _INTEGER_DIVISION.finditer(text)
+             if all(mask[m.start():m.end()])]
+    return (min(hits)[1], reals) if hits else None
+
+
+def real_rounding_words(found: tuple[str, list[str]]) -> str:
+    """`rounds_a_real`'s answer as words for a sentence: "`floor`, and computes with `sqrt` and a decimal
+    literal". Fixed words and listed names only."""
+    how, reals = found
+    quoted = [r if r in REAL_PHRASES else f"`{r}`" for r in reals]
+    return (f"{how if how == INTEGER_DIVISION else f'`{how}`'}, and computes with "
+            + (", ".join(quoted[:-1]) + " and " + quoted[-1] if len(quoted) > 1 else quoted[0]))
+
+
 def literal_value(bound: str) -> float:
     """Value of a bound written with digits, * and ^ (e.g. 2*10^6), without evaluating huge powers."""
     total = 1.0
@@ -604,6 +716,15 @@ def rejected_as_conjectural(rejected: list[Rejected]) -> bool:
     return any(r.reason.startswith(CONJECTURAL_REASON) for r in rejected)
 
 
+REAL_ROUNDING_REASON = "makes integers in a program that computes with real numbers"
+
+
+def rejected_as_real_rounding(rejected: list[Rejected]) -> bool:
+    """Was any part of this entry refused because it rounds a real? Keyed on the constant, never on the
+    rest of the wording, like `rejected_as_conjectural`."""
+    return any(r.reason.startswith(REAL_ROUNDING_REASON) for r in rejected)
+
+
 _EMIT = """{name} = {first};
 oeisbot_emit(v) = {{
   if(type(v) != "t_INT", error("emitted value is not an integer: ", type(v)));
@@ -709,6 +830,15 @@ def build_candidates(entry: Entry, known: KnownTerms) -> tuple[list[Candidate], 
                 # outputs mean). The rejection is deliberately the same either way.
                 rejected.append(Rejected(bi, f"{CONJECTURAL_REASON} {word}: "
                                              f"a conjectural program cannot extend the sequence"))
+                continue
+            # The same shape of refusal, for the same reason: reproducing the known terms says nothing
+            # about the new ones (item 59). On the raw part too, and for every form: the def form and
+            # the print loop share the arithmetic, and the rounding often sits in the loop the def
+            # form drops.
+            if (found := rounds_a_real(code)) is not None:
+                rejected.append(Rejected(bi, f"{REAL_ROUNDING_REASON} (it uses {real_rounding_words(found)}): "
+                                             "its integers depend on the working precision, which reproducing "
+                                             "the known terms cannot check"))
                 continue
             stmts = split_statements(code)
             kept = [s for s in stmts if s.kind in ("def", "assign", "keep", "comment")]

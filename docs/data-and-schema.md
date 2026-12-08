@@ -32,10 +32,11 @@ its own `oeisbot setup`. None of these directories is committed (see `.gitignore
 assembled on request from the `reviews`, `attempts` and `sequences` rows and the artifact folder, and
 stores nothing.
 
-**Slice 2 (2026-11-25, uncommitted) changed the `reviews` table in `db.SCHEMA`**: a fifth status,
+**Slice 2 (2026-11-25; commit `7687773` since 2026-12-01, not pushed) changed the `reviews` table in `db.SCHEMA`**: a fifth status,
 `published`, and three columns for the stored live check, with `schema_version` 3. A database made from
-today's code has them. **The real database on this machine does not, as of 2026-11-25: it is
-unmigrated**, and stays so until the user runs `scripts/migrate_reviews_partB.py` once
+today's code has them. **The real database on this machine does not, as of 2026-12-01: it is
+unmigrated** (`meta.schema_version` is `2` and there is no `data/oeisbot-before-partB.sqlite3`, by
+read-only query and `ls` that day), and stays so until the user runs `scripts/migrate_reviews_partB.py` once
 ([`reviews`](#reviews-the-human-queue) below says what that means, and
 [operations](operations.md#migrating-the-reviews-table-once) has the steps).
 
@@ -94,12 +95,32 @@ README warnings, when they apply:
   already reproduced the known terms without finding new ones (naming it and its attempt id).
 - **Program was rewritten**: each note on a program from any strategy other than `python:model`. Today
   that means the print-loop rewrites.
+- **The program stopped on an error after its last term** (history item 59, 2026-12-01): the run's stop
+  is `ended_in_error`, or its detail ends with `verify.ALREADY_FAILED_NOTE` (we stopped the run and the
+  program had failed by itself just before). It points to "Why it stopped" and to `stderr_tail` in
+  `run.json`, and says a resource limit leaves the earlier terms as they were while any other error is
+  a reason to doubt the last of them.
+- **Computes with real numbers** (item 59): a gp program whose source, as `pari.real_arithmetic` reads
+  it, has a real function, a real constant, a decimal literal, a fractional exponent or a precision
+  setting; the markers are listed. A program that also makes an integer is refused before it runs
+  ([strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic)), so in a folder
+  written from now on this is the rest: a real used in a comparison, a test or a loop bound.
+
+Since item 59 the "Why it stopped" row writes `|` in the detail as `\|`: an `ended_in_error` detail
+joins stderr lines with `" | "`, which would otherwise end the table cell. **Folders written before
+2026-12-01 have none of this** and are not rewritten: `artifacts/A331877/attempt-741/README.md` and
+`artifacts/A379152/attempt-886/README.md` both still say `finished: program ended after verification`
+(read that day). And one figure in that table misleads for a gp run: **"Peak memory" is
+`AttemptResult.peak_mem_bytes`, the driver's own between-terms figure, and both of those READMEs say `8
+MiB` while their `run.json` records a job peak of 5,167,632,384 and 5,662,552,064 bytes** (about 4.8
+and 5.3 GiB; `run.peak_mem_bytes`, read 2026-12-01). See
+[known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59).
 
 ## Database
 
 SQLite at `data/oeisbot.sqlite3`. `db.connect()` sets `journal_mode=WAL`, `synchronous=NORMAL`,
 `foreign_keys=ON`, `busy_timeout=5000` and creates the schema if missing. The harness and CLI write it, and since
-history item 58, Part B, slice 3 (2026-11-25, uncommitted) so does the dashboard, in three requests
+history item 58, Part B, slice 3 (2026-11-25; commit `7687773` since 2026-12-01, not pushed) so does the dashboard, in three requests
 only: its GETs open `mode=ro` connections as before, and its three POSTs under `/api/reviews/{id}/`
 each open one writable connection for one request and write one `reviews` row through
 `db.set_review_status`, `db.publish_review` or `db.set_review_live`
@@ -179,7 +200,7 @@ verbatim as the Settings column.
 | `cost_unit` | `work` or `cpu` |
 | `projected_next_s_low/high`, `projected_next_mem` | the last projection made in the run |
 | `outcome` | `extended`, `verified`, `failed`, `superseded`, `recheck_pending` (new terms found, re-check not finished), `skipped` |
-| `failure_mode` | why it stopped: a [stop reason](verification-and-estimation.md#stop-reasons) for runs, or a skip reason (below). `interrupted` (since history item 58) is the stop of a run its caller asked to stop; it is on a `failed` or `verified` row, or on a win's row when the run had found new terms first, and it never makes a dead end or a failure penalty |
+| `failure_mode` | why it stopped: a [stop reason](verification-and-estimation.md#stop-reasons) for runs, or a skip reason (below). `interrupted` (since history item 58) is the stop of a run its caller asked to stop; it is on a `failed` or `verified` row, or on a win's row when the run had found new terms first, and it never makes a dead end or a failure penalty. `ended_in_error` (since history item 59, 2026-12-01) is the stop of a run that ended by itself after verification because it failed; until then such a run was stored as `finished`, and **stored rows are not rewritten**: on 2026-12-01 the database has two `finished` rows, #741 and #886, both gp runs that ended on an error, and no `ended_in_error` row yet (`select id from attempts where failure_mode = 'finished'`, read-only). A query for runs that ended on an error must therefore read both values for rows before that date |
 | `detail` | human-readable detail |
 | `extra` | JSON: `log` (run log path; **absent when no term was accepted**, because a term is logged only once it has passed its checks, so a run whose first term was wrong logs none — rows written before 2026-09-20 name it anyway, and that file was never created), `program` (the kept copy of a Python program as it ran, `<run log stem>.py`; Python only, and written whatever the run then does, so it is there even when `log` is not), `form` (`a(n)`, `predicate`, `print-loop`, `model`), `rewrites` (program notes), `weak_verification`, `verify_wall_s` (the verify budget the run was given; written since history item 58, absent on the 280 rows before it; the dead-end rules do not read it, the daemon's cooldown does, taking a row without it as having had any budget), `extend_wall_s` and `mem_bytes` (the budgets the run asked for) and `mem_cap_bytes` (the memory cap the feasibility check was judged against, `min(mem_bytes, free physical RAM − reserve)` as the harness read it — zero or negative when free RAM was below the reserve, which simply never matches a dead end; the `infeasible` dead end keys on this one, so a run squeezed by a busy machine is not retired — added 2026-09-20, absent on earlier rows, which therefore never count as `infeasible` dead ends; `extend_wall_s` and `mem_bytes` absent on rows older than 2026-09-18, which never count as `extend_budget` dead ends; `mem_bytes` itself is now recorded but no longer read by anything), `attempt_call` (a key shared by every row of one `attempt_sequence` call, so the selection's failure penalty counts attempts, not rows: a random hex string, or `legacy-<first row id of the attempt>` on the 108 run rows written before 2026-09-19, set once from their grouping; skips have no `extra`), `recheck` (only when new terms were found: the re-check note; while `recheck_pending`, `not done yet` or, after a failed re-check, `not done: <ErrorType>: <message>`) and `recheck_failures` (how many times in a row the win has failed to resolve with that same note; reset when the error changes, and left in place once the win finally resolves), and the searched-bound keys added 2026-09-22: `searched_bound` (the published bound as a **string** — entries reach 10^5000, which no SQLite integer holds — written on every `pari:predicate` run that has an applicable bound, whether or not the check fired), `searched_bound_quote` (the `%C` line it was read from) and `searched_bound_margin` (`config.SEARCHED_BOUND_MARGIN` as it was at the time); and, only on a run the check actually stopped, `measured_rate`, `rate_window_s` and `rate_work` (the rate the decision was made with and how thin the window behind it was) plus `verified_scan_to` — the largest value this run's own scan actually covered, which unlike the bound is measured rather than claimed; and the progress-heartbeat keys added 2026-09-23, written on every `pari:predicate` run whose scan crossed at least one block: `scan_reached` (the frontier the driver reported, as a **string** — a long scan passes 2^63; convert it in Python before comparing, and never order or compare it in SQL, where SQLite compares text lexicographically and `'9000000'` beats `'10000000'`), `heartbeats` (how many were accepted) and, only when something was dropped, `heartbeats_ignored` and `first_bad_heartbeat` (truncated), so a driver mangling every line shows as a number rather than as silence. A short scan that finished inside its first block records none of these. Three things are named apart on purpose and rank in this order: `verified_scan_to` is ours and **witnessed** (the harness watched the known terms arrive from that range), `scan_reached` is ours and **reported** (cross-checked against the work claimed for it and the fastest rate any predicate can be tested at, but still the program's own word), and `searched_bound` is an unverified **human claim**. Two keys added 2026-09-30 (history item 51): `infeasible_on` (only on `infeasible` rows: `time`, `memory` or `time+memory`, the budget the projection exceeded; `is_dead_end` compares that budget alone, and rows without the key need both as before) and `below_published_bound` (only when a new term landed at or below the entry's searched bound: `{"bound", "quote", "indices"}`; the README and the inbox show it); `review_refused` (`{"prior_review", "reason"}`, only on a win whose review was refused because the sequence has a `rejected` one); and `program_sha_backfilled` (`{"from", "on", "item"}`, on the 48 rows whose `program_sha` item 52's backfill rewrote to the sha today's builder produces for the same block and form, `from` being the old sha) |
 | `artifact_path` | set for wins, relative to the project root |
@@ -196,6 +217,13 @@ back for 14 days). Sessions no longer pick sequences that would get one of
 come from `oeisbot attempt`. Skip rows leave the run columns NULL, except `verified` and
 `new_terms`, which are `NOT NULL DEFAULT 0` and hold 0. A skip row with reason `recheck_pending` is an
 ordinary `skipped` row; only a program run's row carries the `recheck_pending` outcome.
+
+**Two names that look like skip reasons are never stored in `failure_mode`**: `conjectural_program`
+(item 48) and `real_rounding_program` (history item 59, 2026-12-01) are keys of `Runnable.left_out`,
+printed by `oeisbot queue --all` and at the head of a `--model` session, for a sequence the model draw
+leaves out by policy. An attempt on such a sequence records `no_supported_program`, with the refusal's
+reason in `detail` (for the second: `makes integers in a program that computes with real numbers (it
+uses ...)`), or goes on to the model when one was asked for by name.
 
 ### `predictions`: one row per projected term
 

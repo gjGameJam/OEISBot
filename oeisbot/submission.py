@@ -294,6 +294,17 @@ def disclaimer(text: str, language: str) -> str | None:
     return m.group(0).lower() if m else None
 
 
+# verify.ALREADY_FAILED_NOTE, spelled again because this module imports nothing that can start a program
+# or make a request (two tests pin its imports); tests/test_submission.py holds the two to one spelling
+ALREADY_FAILED_NOTE = "; the program had already stopped on an error of its own"
+
+
+def _real_marker(marker: str) -> str:
+    """A marker from `pari.real_arithmetic` as it reads in a sentence: a name in backticks, a phrase as
+    words. The markers are fixed lists, so nothing from the program's own text passes through here."""
+    return marker if marker in pari.REAL_PHRASES else f"`{marker}`"
+
+
 def _whole(value: object) -> int | None:
     """`value` if it is a whole number as SQLite stores one; None for anything else (text, a float, a
     blob, NULL, a bool), so that a hand-edited row is said to be unreadable instead of being guessed at."""
@@ -390,6 +401,22 @@ def _flags(attempt: Mapping, extra: dict, extra_ok: bool, sequence: Mapping | No
         flag("model_program", "AI-generated program. OEIS does not accept programs the submitter does not "
                               "understand: treat this as a lead, not a result, and read the executed file too, "
                               "where the driver sits.")
+    if (attempt.get("failure_mode") == "ended_in_error"
+            or str(attempt.get("detail") or "").endswith(ALREADY_FAILED_NOTE)):
+        # the stderr text itself is in `stopped.detail`, shown beside this; it is the program's own words.
+        # The second case is a run we stopped after the program had already failed (verify.ALREADY_FAILED_NOTE).
+        flag("ended_in_error", "The program stopped on an error of its own after its last term. A resource limit "
+                               "(a stack overflow) leaves the terms before it as they were; any other error is a "
+                               "reason to doubt the last of them. Read why it stopped, and `stderr_tail` in the "
+                               "artifact's `run.json`, before trusting them.")
+    if program is not None and program["language"] == "gp":
+        # only where the block in `assemble` does not already say more: real arithmetic with no rounding
+        reals = pari.real_arithmetic(program["text"])
+        if reals and pari.rounds_a_real(program["text"]) is None:
+            flag("real_arithmetic", f"The program computes with real numbers ({', '.join(map(_real_marker, reals))}). "
+                                    "gp works at a fixed precision (38 digits unless the program sets more), and "
+                                    "reproducing the known terms does not show that a comparison, a test or a "
+                                    "loop bound taken from a real came out right for the new ones.")
     if program is not None:
         for label, text in ((program["file"], program["text"]), ("the executed file", executed)):
             if text is None:
@@ -543,6 +570,19 @@ def assemble(review: Mapping, attempt: Mapping, sequence: Mapping | None, folder
                            + (f" (up to a({reach}))" if reach is not None else "")
                            + ": the lines here were written for all of them and would claim terms that are not new")
     program, executed = _program(folder, attempt.get("strategy"), blocked)
+    # A block and not a flag, on a reviewer's evidence (item 59): review #7's program rounded a real at
+    # gp's default precision, reproduced all 15 known terms and carried a wrong a(37) into this card's
+    # DATA line and both downloads. The pipeline refuses such a program now (`pari.rounds_a_real`), and a
+    # result made before that is not offered for pasting either.
+    if program is not None and program["language"] == "gp":
+        for label, text in ((program["file"], program["text"]), ("the executed file", executed)):
+            if text is not None and (found := pari.rounds_a_real(text)) is not None:
+                blocked.append(f"{label} makes integers in a program that computes with real numbers (it uses "
+                               f"{pari.real_rounding_words(found)}): gp computes with reals at a fixed precision, "
+                               "and reproducing the known terms does not show that a new term was rounded the "
+                               "right way. Recompute the new terms exactly, or at a much higher precision, "
+                               "before anything is submitted")
+                break
 
     usable = bool(terms) and not blocked
     signed = name or PLACEHOLDER_NAME

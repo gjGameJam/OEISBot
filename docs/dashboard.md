@@ -5,7 +5,7 @@ A web view over the database: FastAPI backend (`oeisbot/dashboard/app.py`) and R
 
 **What it reads and what it writes.** Every GET reads and writes nothing: each opens a `mode=ro`
 connection, or none. Until 2026-11-25 that was the whole of it, and this page began "A read-only web
-view". Since history item 58, Part B, slice 3 (built that day, uncommitted) there are **three
+view". Since history item 58, Part B, slice 3 (built that day; commit `7687773` since 2026-12-01, not pushed) there are **three
 requests that write, all POSTs under `/api/reviews/{id}/`, and each writes one row of `reviews` and
 nothing else**:
 
@@ -446,7 +446,7 @@ rest, newest first: the order `/api/reviews` sends).
   terminal (and is the only way to reopen one).` It has no button that writes.
 
 **The To submit tab is where a review is acted on** (history item 58, Part B, built in four slices
-on 2026-11-25, uncommitted): [its own section](#the-to-submit-tab-slice-4). The inbox does not show
+on 2026-11-25; commit `7687773` since 2026-12-01, not pushed): [its own section](#the-to-submit-tab-slice-4). The inbox does not show
 the stored live answer; the To submit card does.
 
 ### Run history
@@ -511,7 +511,7 @@ that day: the new tab appeared only on a hard reload).
 | `/api/estimator` | | `points`: prediction rows with a positive prediction and an actual or censored time, joined with sequence and strategy, each with `finished` (it has a positive actual time; a zero is not one), `fit_trustworthy` and `rate_drift` (null on a row stored before the fit's own verdict was kept); `stats`: `finished`, `censored`, `within_2x`, `median_ratio`, `mean_abs_log10_error`, `in_reported_range_2x`, `underestimated_censored` |
 | `/api/queue` | `alpha` (1.0; 0 to 6, as the Pick map's), `pari_only` (true), `limit` (500; 0 to 30,000), `sort` (`weight`, `difficulty`, `a_number`) | `total`, `alpha`, `rows` with difficulty, weight, pick probability, languages, keywords, b-file status, known terms, credits, search flag |
 | `/api/attempts` | `failure_mode` (`none` selects runs with no stop reason), `outcome`, `strategy`, `limit` (300; 0 to 5,000) | `rows` (newest first, each with `win_rejected`: an `extended` run that is not a win, and `review_refused`: for such a run that was never given a review, the number of the rejected review that stood in the way, or `true` when the row does not record a whole number; null otherwise), `total` (how many match in all), `failure_counts` (non-skip; a missing reason under `none`), `skip_counts`, `outcome_counts`, `strategies` |
-| `/api/reviews` | | `rows`, ordered new, then reviewing, then the rest, newest first; each with `status`, `note`, attempt facts (`strategy`, `program_origin`, `new_terms`, `runtime_s`, ...), sequence name, `files`, `weak_verification`, `rewrites`, `below_bound` (the published bound a new term lands below, or null). Since history item 58, Part B, slice 2 (2026-11-25, uncommitted) each row also has `live_checked_at`, `live_state` and `live_last_index`, the stored live check as the `reviews` row holds it, and the answer has a second key beside `rows`: `migrated`, whether this database's `reviews` table has those columns (`db.reviews_migrated`). **On a database from before the migration the three fields are sent as nulls and `migrated` is false**, so the page gets one shape and can tell "never checked" from "cannot be checked here". That is the answer the real database gives until the user runs the migration ([operations](operations.md#migrating-the-reviews-table-once)) |
+| `/api/reviews` | | `rows`, ordered new, then reviewing, then the rest, newest first; each with `status`, `note`, attempt facts (`strategy`, `program_origin`, `new_terms`, `runtime_s`, ...), sequence name, `files`, `weak_verification`, `rewrites`, `below_bound` (the published bound a new term lands below, or null). Since history item 58, Part B, slice 2 (2026-11-25; commit `7687773` since 2026-12-01, not pushed) each row also has `live_checked_at`, `live_state` and `live_last_index`, the stored live check as the `reviews` row holds it, and the answer has a second key beside `rows`: `migrated`, whether this database's `reviews` table has those columns (`db.reviews_migrated`). **On a database from before the migration the three fields are sent as nulls and `migrated` is false**, so the page gets one shape and can tell "never checked" from "cannot be checked here". That is the answer the real database gives until the user runs the migration ([operations](operations.md#migrating-the-reviews-table-once)) |
 | `/api/reviews/{id}/files/{name}` | `id` from 1 to 2⁶³ − 1 | plain text of one artifact file |
 | `/api/reviews/{id}/submission` | `id` from 1 to 2⁶³ − 1 | the "To submit" card for one review, as JSON, with `Cache-Control: no-store` (history item 58, Part B, slice 1; fields [below](#the-to-submit-card-item-58-part-b-slice-1)). A review that does not exist is a 404; a review whose result cannot be pasted still gets a 200, with the reasons in `blocked` |
 | `/api/reviews/{id}/bfile` | `id` as above; `eol` (`crlf`, the default, or `lf`; anything else is a 422); `expect` (optional: 64 lower-case hexadecimal digits, the SHA-256 the card gave for this download; any other form is a 422) | the b-file to upload, as bytes: `Content-Type: text/plain; charset=us-ascii`, `Content-Disposition: attachment; filename="b<number>.txt"`, `Cache-Control: no-store`. A **409** with `detail` `not offered for download: <the first reason>` while anything blocks the card, and when `expect` is given and is not the hash of the bytes the folder now gives; a 404 for a review that does not exist |
@@ -654,10 +654,10 @@ The server binds to `127.0.0.1` by default and has no authentication. Do not exp
 
 ## The "To submit" card (item 58, Part B, slice 1)
 
-Built 2026-11-25, reviewed, uncommitted. **This is the server's half of the To submit page.** Part B
+Built 2026-11-25, reviewed; committed on 2026-12-01 as `7687773`, not pushed. **This is the server's half of the To submit page.** Part B
 is the dashboard's "To submit" page: one card per result that waits to be submitted by
 hand, with the lines to paste into oeis.org's own forms. It was built in four slices, all on
-2026-11-25 and all uncommitted: the card's contents, assembled on request and read-only (slice 1, this
+2026-11-25 and all in that one commit: the card's contents, assembled on request and read-only (slice 1, this
 section); the stored live check, which the card reads (slice 2,
 [its own subsection](#the-stored-live-check-on-the-card-slice-2)); the three narrow write
 endpoints (slice 3, [below](#the-three-writes-slice-3)); and the page itself (slice 4,
@@ -707,6 +707,8 @@ deciding is the person's job. The kinds, in the order `submission._flags` adds t
 | `weak_verification` | `extra.weak_verification` is set |
 | `rewritten` | one flag for each of the first 10 entries of `extra.rewrites` |
 | `model_program` | the attempt's strategy starts with `python:model` |
+| `ended_in_error` | (history item 59, 2026-12-01) the attempt's `failure_mode` is `ended_in_error`, or its `detail` ends with the fixed words `; the program had already stopped on an error of its own` (`submission.ALREADY_FAILED_NOTE`, the same text as `verify.ALREADY_FAILED_NOTE`: a run we stopped after the program had failed by itself). The text says a resource limit, such as a stack overflow, leaves the terms before it as they were and any other error is a reason to doubt the last of them, and points to why it stopped and to `stderr_tail` in the artifact's `run.json`. The error's own words are in `stopped.detail`, beside it. **A row stored before item 59 as `finished` is not flagged**: review #9's attempt #886 ended on a stack overflow and its card has no flag |
+| `real_arithmetic` | (item 59) the program file is a gp program in which `pari.real_arithmetic` finds real-number arithmetic and `pari.rounds_a_real` finds nothing that makes an integer (that case is the block below). The text lists the markers, names in backticks and the phrases `a decimal literal`, `a fractional exponent`, `a precision setting` as words, and says that gp works at a fixed precision (38 digits unless the program sets more) and that reproducing the known terms does not show a comparison, a test or a loop bound taken from a real came out right for the new ones. Only the program file is read for this flag, not the executed file, and never a Python program |
 | `conjectural` | the program's own text calls it conjectural (`submission.disclaimer`). A GP program is read by the pipeline's own rule, `pari.conjectural`: the word in a comment or a string, never in live code. A Python program is searched whole for the same words. Checked in the program file and, separately, in the executed file |
 | `odd_characters` | the program file or the executed file holds a control character other than tab and the line endings, or a Unicode format character; up to five are named (`U+202E RIGHT-TO-LEFT OVERRIDE`) |
 | `not_ascii` | the program file or the executed file is not plain ASCII |
@@ -757,6 +759,25 @@ and links to oeis.org stay disabled then, whatever is ticked: `submit.gate` read
   so nothing says which file to read; or the file it names (`program.gp`, `program.py`) is not in the
   folder, is larger than the cap or cannot be read. **The program shown is chosen by the run's
   strategy, never by which file happens to be in the folder.**
+- **A program that rounds a real** (history item 59, 2026-12-01). For a gp program, the program file
+  and then the executed file are given to `pari.rounds_a_real`, the pipeline's own rule
+  ([strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic)); the first of
+  the two that both computes with reals and makes an integer blocks the card with one sentence:
+  `<file> makes integers in a program that computes with real numbers (it uses <how>, and computes
+  with <what>): gp computes with reals at a fixed precision, and reproducing the known terms does not
+  show that a new term was rounded the right way. Recompute the new terms exactly, or at a much higher
+  precision, before anything is submitted`. Every word of `<how>` and `<what>` is from the rule's fixed
+  lists, never from the program's text. **This is a block and not a flag on a reviewer's evidence, and
+  it is the one block that is about the arithmetic**: review #7's program (A331877, attempt #741) is
+  `round(C*intnum(...))` at gp's default precision, reproduced all 15 known terms, and carried a wrong
+  a(37) into what this card would have offered as its DATA line and both downloads. The pipeline
+  refuses such a program before it runs now; this block covers a result made before that. **It has
+  no exit on the page**: nothing ticked or pressed lifts it. The person's choices are to reject the
+  review, or to submit by hand from values recomputed independently of the artifact
+  ([operations](operations.md#a-card-blocked-because-its-program-rounds-a-real)). **Do not weaken the
+  rule to unblock a card.** A Python program is not read. Where the executed file rounds and the
+  program file only computes with reals (possible only in a hand-made folder), the block and the
+  `real_arithmetic` flag both appear.
 
 ### The card's fields
 
@@ -845,9 +866,21 @@ the blank line). Reviews #2 and #3 are blocked, `this review is `rejected`, not 
 submitted`, and both carry the `conjectural` flag, from `program.gp` and again from the executed file
 (the first line of each `program.gp` has "conjectured to be exact for all n" in its comment).
 
+**On 2026-12-01 there are nine reviews** (`oeisbot review list`: #1 and #4 to #9 `new`, #2 and #3
+`rejected`), and under history item 59's rules **one card is blocked for rounding a real: review #7,
+A331877**. The other eight get neither the block nor the `real_arithmetic` flag. That is the item's
+second reviewer's result, from running the two functions over each folder's `program.gp` and
+`executed.gp` (`data/item59/review.md`); it was not repeated for this page, which may not run the
+code, but `data/item59/measure.txt` (read for this page) lists A331877 among the refused entries
+(`` `round`, and computes with a decimal literal, `intnum` and `log` ``) and none of A385331, A303261,
+A133380, A054133, A214033 or A379152 in either of its lists. No card has the `ended_in_error` flag:
+the two runs that ended on an error, #741 and #886, are stored as `finished` and their details do not
+end with the fixed words (read-only query, 2026-12-01). **No card was requested from the real server
+for this page, and none has been seen in a browser with the new block or flags.**
+
 ### The stored live check on the card (slice 2)
 
-Built 2026-11-25, reviewed, uncommitted. The card says whether the result's new terms were on
+Built 2026-11-25, reviewed; commit `7687773` since 2026-12-01, not pushed. The card says whether the result's new terms were on
 oeis.org the last time anyone asked, from the answer stored on the review's row. **Reading the card
 makes no request and writes nothing**: the answer is made by `oeisbot/livecheck.py` when the daemon
 runs its nightly pass, when the user runs `oeisbot review check ID`
@@ -906,7 +939,7 @@ What the answer cannot see, and what `live` does not mean, are in
 
 ### Tests
 
-`tests/test_submission.py` (81 functions, 208 collected) for the module and the two sections of
+`tests/test_submission.py` (88 functions, 215 collected since history item 59 added seven on 2026-12-01: the block for a program that rounds a real, from the program file and from the executed file alone; the `real_arithmetic` flag blocking nothing; a Python program not read; review #1's own program exact; the `ended_in_error` flag, for the stop and for the fixed words on a stop of ours; 81 and 208 until then) for the module and the two sections of
 `tests/test_dashboard.py` headed "the "To submit" card" and "slice 2: the stored live check" for the endpoints (slice 1: 10 functions, 28 collected; slice 2: 2
 functions, 2 collected); what each covers is in
 [development](development.md#tests). Until slice 2 `test_submission.py` had 72 functions and 190
@@ -926,7 +959,7 @@ way on 2026-11-25 after slices 3 and 4.
 
 ## The three writes (slice 3)
 
-Built 2026-11-25, reviewed by two adversarial reviewers, mutation-checked on a copy, uncommitted.
+Built 2026-11-25, reviewed by two adversarial reviewers, mutation-checked on a copy; commit `7687773` since 2026-12-01, not pushed.
 Everything here was read from `oeisbot/dashboard/app.py` (from the comment "the three writes" to
 `review_publish`) and `oeisbot/db.py` that day. The guard every one of them passes first is under
 [safety properties](#safety-properties); the record of the slice is `data/item58/partB-slice3.md`.
@@ -1004,7 +1037,7 @@ real database has had none of the three.
 
 ## The "To submit" tab (slice 4)
 
-Built 2026-11-25, reviewed by one adversarial reviewer, uncommitted. Two files: `dashboard/src/submit.ts`,
+Built 2026-11-25, reviewed by one adversarial reviewer; commit `7687773` since 2026-12-01, not pushed. Two files: `dashboard/src/submit.ts`,
 the page's decisions, with no imports so that node can test them, and `dashboard/src/submitview.tsx`,
 which draws. Everything here was read from those two files that day; the record of the slice is
 `data/item58/partB-slice4.md`, and the steps for a person are in

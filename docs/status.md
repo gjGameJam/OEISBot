@@ -1,6 +1,6 @@
 # Project status and handoff
 
-Snapshot as of **2026-11-25**, written at the end of session 5 and updated after offer B, the
+Snapshot as of **2026-12-01**, written at the end of session 5 and updated after offer B, the
 extension dead end, offers A, C, G, H, F, D and E, the flaky-test fix, session 6, items 2, 3, the
 smaller-follow-ups bundle, session 7, the cost fit's statistics, the guards that keep them honest,
 session 8, session 9, the searched-bound check, the predicate scan's progress heartbeats, the decision
@@ -14,12 +14,384 @@ sweep (item 56, committed and pushed as `31d5b7e`), the tie-up of what the roadm
 built and not committed until 2026-11-25 and are since then one commit, `11f027e`, pushed, and the day
 the user synced the mirror, imported the scheduled task and armed the daemon (2026-11-25), and all
 four slices of item 58's Part B, the dashboard's "To submit" page, built that same day and
-uncommitted.
+committed on 2026-12-01 as `7687773` (not pushed), six nights of the daemon (2026-11-25 to
+2026-11-30), the six reviews they opened, and history item 59 (2026-12-01, uncommitted): a run that
+ends on an error is no longer recorded as a clean end, and a program that rounds a real-number result
+is refused.
 This page
 exists so work can resume in a new session without the history of the one that built the project. Update
 it at the end of each working session.
 
+## SHELVED on 2026-12-08 (read this first)
+
+**The user shelved the project on 2026-12-08: "wrap this project up ASAP", "an automatic solver with
+strong ui". Nothing is to be submitted to OEIS, and no further feature work is planned.** What the user
+decided that day, in their words where quoted:
+
+- **No submission.** The hand-submission package of 2026-12-07 (`data/submit-2026-12-07/`) is kept as a
+  record and is not acted on. Invariant 1, "Nothing submits", is unchanged.
+- **The "To submit" page stays**, as "a delta being oeis and our findings. if oeis gets a term that we
+  discovered, then just remove it from the to submit page". The page already works that way, with no
+  code change: the daemon's nightly live check stores what oeis.org holds
+  (`livecheck.check_open_reviews`), and `groupReviews` in `dashboard/src/submit.ts` takes a review whose
+  stored state is `live` or `partly_live` out of the cards and into the folded "no longer new" line.
+  **It needs the one-time migration** (`scripts/migrate_reviews_partB.py`), which on 2026-12-08 has
+  still not been run; until it is, no live answer is stored and nothing leaves the page.
+- **The daemon stays armed** ("it should still stay armed"). It was running and paused on disk space
+  that morning (6.0 GiB free by `df`; a run needs 10).
+- **Item 59 is committed and pushed together with Part B's `7687773`**, on the user's "go for it"
+  (`git log --oneline -3`, `git rev-parse --short origin/main`). **There is still no whole-suite pass
+  with item 59 in the tree**: the run of 2026-12-08 failed 101 tests, all in the six files that launch
+  the sandbox (`test_attempt`, `test_codegen`, `test_heartbeat`, `test_pari`, `test_sandbox`,
+  `test_verify`), with under 8 GiB free on the drive; the others passed, the documentation guards
+  included.
+
+**The state it is shelved in.** Fifteen reviews, thirteen `new`; none submitted, none changed. Review #7
+(A331877) carries a wrong a(37) and is blocked; #15 (A162761) is correct but adds nothing. The two
+pipeline defects named in the addendum below are not fixed. `data/oeis_name.txt` is absent. The sections
+below are the record up to that day and are not revised.
+
+## Resume here (2026-12-01)
+
+**Addendum of 2026-12-07 (read this first; the rest of the section was not revised that day).** The
+user asked for everything needed to submit the open reviews, with OEIS's rules checked. The result is
+`data/submit-2026-12-07/` (local state, gitignored): `SUBMISSION.md` (the rules, quoted from oeis.org
+that day; a verdict and an edit sheet per review), an upload-ready `DATA.txt` and, where one is wanted,
+b-file per sequence, and `evidence/` (the rule pages and live entries as fetched, the agents' scripts
+and outputs). What a later session must know:
+
+- **The daemon ran every night from 2026-12-01 to 2026-12-06** (logs in `data/daemon/`, last stop
+  2026-12-07 08:00) and opened six more reviews: #10 A329543, #11 A264081, #12 A058242, #13 A058216,
+  #14 A364962, #15 A162761. **Fifteen reviews exist, thirteen at `new`** (`oeisbot review list`). The
+  figures further down this section are those of 2026-12-01.
+- **Each of #10 to #15 was vetted by one agent and (all but #15) attacked by a second on 2026-12-07.**
+  Every new term held. **#15 (A162761) is correct but not worth submitting** (a proved closed formula,
+  DATA already full); **#7 (A331877) still carries its wrong a(37)**. Neither is in the package.
+- **Three OEIS rules found that day shape the plan**: serial submissions of results from an automated
+  process need prior permission (wiki, "Use of AI for OEIS Submissions"); at most three edits may be
+  pending at a time; the Terms of Use forbid unapproved automated use of the site, which the daemon's
+  b-file fetches are. The user was advised to write to `admin@oeis.org` before submitting a series.
+  What the user decided is not recorded here.
+- **Nothing was submitted, no review was touched, no code was changed**, the migration was not run,
+  item 59 is still uncommitted and `7687773` still unpushed. The database was 8,945,664 bytes dated
+  Dec 7 08:00 before and after the agents' runs (`ls -l data/oeisbot.sqlite3`).
+- **Two defects seen and not fixed**: an artifact README can report "Peak memory 8 MiB" where
+  `run.json` holds about 4.8 GiB (A058216, attempt #1213); a predicate run stopped before its first
+  10,000-candidate block records no searched bound.
+
+Written on 2026-12-01 by the documentation pass for history item 59. A session that has read only
+`CLAUDE.md` and this section knows where the work stands and what comes next. Every figure in it was
+read from the code, the database (read-only), the disk or git on 2026-12-01, and the command that
+gives it is beside it; what could not be checked by a command is told as an account and says whose.
+[The section of 2026-11-25](#resume-here-2026-11-25) follows it and is kept as the record of that day:
+where the two disagree, this one is current.
+
+**The state in eight lines (2026-12-01):**
+
+1. **Item 58 Part B is committed, `7687773`, and NOT pushed.** `HEAD` is `7687773`, `origin/main` is
+   `11f027e` (`git log --oneline -3`, `git rev-parse --short origin/main`).
+2. **History item 59 is built, reviewed by two adversarial reviewers, mutation-checked on a copy, and
+   UNCOMMITTED**, in this working tree: a run that ends on an error is no longer `finished`, a gp
+   precision error voids new terms, and a PARI program that rounds a real is refused.
+3. **There has been no whole-suite pass with item 59 in the tree.** `C:` is nearly full, the sandbox
+   refuses to run under 8 GiB free, and the tests that launch it fail for that reason alone. 1561 tests
+   are collected.
+4. **The daemon has run six nights (2026-11-25 to 2026-11-30) and spent most of the last two paused
+   for disk space.** It needs 10 GiB free to start a run. Freeing space is the user's.
+5. **There are nine reviews: seven open at `new` (#1, #4 to #9), two `rejected` (#2, #3).** Nothing
+   has been submitted and no status was changed by anyone but the pipeline opening the six new ones.
+6. **Review #7 (A331877) carries a wrong a(37)** and its "To submit" card is blocked by item 59's
+   rule. It must not be "unblocked" by weakening the rule.
+7. **The real database is still NOT migrated** (`meta.schema_version` is `2`; no
+   `data/oeisbot-before-partB.sqlite3`). The user said on 2026-12-01 they will run the migration
+   themselves. An agent never runs it.
+8. **The user has no OEIS name set** (`data/oeis_name.txt` is absent) **and review #1 (A385331) is
+   still `new`**; the user said on 2026-12-01 they would submit it by hand that day.
+
+### What is committed, and what is not (2026-12-01)
+
+- **Item 58 Part B is commit `7687773`** ("Item 58 Part B: the dashboard's "To submit" page"), made on
+  2026-12-01 on the user's "commit". 36 files, 10,047 insertions and 438 deletions (`git show --stat
+  7687773`, last line). **It is not pushed**: `git rev-parse --short origin/main` gives `11f027e`. The
+  user asked for a commit, not a push. The documentation inside that commit still said Part B was
+  uncommitted; this pass corrected those statements, so the corrections are themselves uncommitted.
+- **History item 59 is uncommitted.** `git status --short` before this documentation pass listed 14
+  paths: ` M` for `oeisbot/artifact.py`, `oeisbot/attempt.py`, `oeisbot/cli.py`,
+  `oeisbot/strategies/codegen.py`, `oeisbot/strategies/pari.py`, `oeisbot/submission.py`,
+  `oeisbot/verify.py`, `tests/test_attempt.py`, `tests/test_codegen.py`, `tests/test_pari.py`,
+  `tests/test_recheck.py`, `tests/test_submission.py`, and `??` for `tests/test_endings.py` (new) and
+  `oeisbot-daemon.xml` (the task definition, deliberately untracked). `git diff --stat` for those 12:
+  682 insertions, 12 deletions. This pass then changed `CLAUDE.md`, `README.md` and eleven pages under
+  `docs/` (every page but `sandbox.md`), so `git status --short` listed 27 paths at its end, 25
+  modified and 2 untracked. `tests/test_verify.py` is **not** changed: the ending tests first written into it were
+  moved to `tests/test_endings.py`. Until a commit, `git stash`, `git checkout .` or `git clean` would
+  lose item 59: do none of them. A request to update the docs is not a request to commit.
+- **1561 Python tests are collected** (`.venv\Scripts\python -m pytest --collect-only -q -p
+  no:cacheprovider`, last line `1561 tests collected`, 2026-12-01), 114 more than the 1447 of
+  `7687773`: per file from the same collection, `tests/test_pari.py` 49 to 122 (41 to 51 functions),
+  the new `tests/test_endings.py` 29 (15 functions), `tests/test_submission.py` 208 to 215 (81 to 88),
+  `tests/test_codegen.py` 89 to 91 (48 to 50), `tests/test_recheck.py` 39 to 41 (17 to 19),
+  `tests/test_attempt.py` 115 to 116 (99 to 100); functions by `def test_` at the start of a line.
+  **None of them has been seen passing in a whole run of 1561.** By the building session's account
+  the one whole run of 2026-12-01 ended 1451 passed and 104 failed of the 1555 collected at that
+  point, the failures being the tests that launch the sandbox (the disk) and the documentation
+  guards; six tests were added after it. This pass ran `tests/test_docs.py` only (see the end of this
+  section). **122 node tests** are written, unchanged (`test(` at the start of a line in
+  `dashboard/test/*.test.ts`: 13, 14, 16, 29, 12 and 38, counted 2026-12-01; not run).
+- **Item 59's mutation check ran on a copy** and its result file ends `70 mutants, 1 not killed; the
+  working tree and the real project are as they were`. The one is unjudged on the copy and was shown
+  killed in the real tree, by the building session's account
+  ([development](development.md#the-mutation-check-of-history-item-59)).
+- **The 22:00 rule applies to item 59 tonight.** The scheduled task runs the working tree, and the
+  item changed night-path files (`verify.py`, `attempt.py`, `cli.py`, `artifact.py`,
+  `strategies/pari.py`, `strategies/codegen.py`, `submission.py`). While the drive has under 10 GiB
+  free a night only waits; **the first night after space is freed runs item 59's code, whose
+  sandbox-dependent tests have not been seen passing.** So the whole suite should be run by day,
+  right after space is freed and before 22:00 (step 1 below).
+
+### What happened between 2026-11-25 and 2026-12-01
+
+**The nights.** Read from the database (read-only), `data/daemon/` and `oeisbot daemon --status` on
+2026-12-01:
+
+- The task started a night at 22:00 local time on each of 2026-11-25 to 2026-11-30. They wrote
+  **sessions 13 to 41** (29 sessions; `select min(id), max(id) from sessions where id > 12`) and
+  **attempt rows #281 to #929** (649 rows; by outcome 6 `extended`, 101 `verified`, 542 `failed`, no
+  skip; by stop 490 `verify_timeout`, 73 `extend_budget`, 35 `incomplete`, 21 `searched_bound`, 14
+  `wrong_term`, 6 `over_prediction`, 4 `memory_cap`, 2 `finished`, 2 `max_new_terms`, 1 `disk_cap`, 1
+  `interrupted`).
+- **The database today**: 8,044,544 bytes, modified Dec 1 08:00 (`ls -l data/oeisbot.sqlite3`); 929
+  attempts, 41 sessions, 9 reviews, 1,062 predictions, 8 pick snapshots, 25,202 snapshot rows (3,357 +
+  3,367 + 3,344 + 3,270 + 3,166 + 3,014 + 2,887 + 2,797); 926 program runs on 816 distinct sequences,
+  about 64.6 machine-hours. **The baseline of 2026-11-25 (7,008,256 bytes; 280, 12, 3, 456, 2, 6,724)
+  is history.** `meta.pulled_at` and `meta.synced_at` are `2026-12-01T03:03:00+00:00`, the mirror is
+  `68da2221a4b58e5334cd46892c412e33ec12effa` (`git -C data/oeisdata rev-parse HEAD`), and `sequences`
+  holds 27,094 rows with `in_more = 1` and 321 with `in_more = 0`.
+- **The first `interrupted` row exists**: #899, A337162, outcome `verified`, started
+  `2026-11-30T12:46:13+00:00`, when that night's window closed on a run in hand. It was owed since
+  2026-11-25.
+- **The sandbox works under the scheduled task**: 649 runs were recorded by it. `tests/test_sandbox.py`
+  itself has still not been run under the task.
+- **Six reviews were opened by wins**: #4 A303261 (attempt #289), #5 A133380 (#499), #6 A054133
+  (#534), #7 A331877 (#741), #8 A214033 (#798), #9 A379152 (#886), each at `new` (`oeisbot review
+  list`). `artifacts/` now holds nine folders, `data/runs/` 898 files and `data/bfiles` 77 `b*.txt`
+  (counted for this page).
+- **The disk.** On the night of 2026-11-29 the daemon was paused from 22:02 until about 02:13, and on
+  the night of 2026-11-30 from 22:49 to the end of the window, with log lines `daemon: paused (N GiB
+  free on the data drive; a run needs 10 GiB); looking again every 10 min` (N from 1.5 to 7.1). By the
+  building session's account `--status` said `paused_disk (4.3 GiB free on the data drive; a run needs
+  10 GiB)` on the morning of 2026-12-01 and the drive had 1.8 GiB free by midday; `df -h /c` gave 4.0
+  GiB when this page was written. The space is taken by another program's temporary folder outside
+  this project (the same account). `oeisbot daemon --status`, run for this page: `daemon is not
+  running`, `last daemon: stopped at 2026-12-01T13:00:00+00:00 UTC (the window 22:00-08:00 closed)`,
+  and `warning: the live check is skipped: the reviews table has not been migrated ...`, which every
+  night logged once.
+- **The pools.** `oeisbot queue --limit 0`, run for this page: `2834 candidates; alpha=1.0; left out
+  2516 that could only be skipped (1502 no_supported_program, 623 all_programs_dead_ends, 391
+  verify_out_of_reach)`. `oeisbot queue --all --limit 0`: `26900 candidates; alpha=1.0; left out 135
+  that could only be skipped (119 real_rounding_program, 12 too_few_known_terms, 4
+  conjectural_program)`. On 2026-11-25 they were 3,367 / 1,987 (1,455 / 394 / 138) and 27,015 / 15
+  (11 / 4). **The difference has two causes that these two lines cannot separate: the nights' new rows
+  and syncs, and item 59's refusal, which is in the working tree the command ran from.** Only the 119
+  under `real_rounding_program` is the item's alone, since that key did not exist before it. The
+  daemon's tier pools were not re-measured.
+
+**What the user did and decided on 2026-12-01** (each from the building session's account of the
+conversation; a command checks the first):
+
+- **"commit"**: Part B, as `7687773`. Not a push.
+- **Asked how to treat programs that round a real result** (refuse; confirm at two precisions; warn
+  only), the user chose **refuse**: "Fix the pipeline first. That's critical functionality."
+- Said they will **run the migration themselves**.
+- Said they would **submit review #1 by hand that day**. A submission brief was published for them as
+  a private page; oeis.org was read that morning and the entry still ended at a(24) (revision #19, no
+  pending edit seen). None of that is checkable from here. Checked: `reviews.updated_at` for #1 is
+  still `2026-09-21T01:42:11+00:00` and its status `new`, so **the outcome has not been recorded**.
+
+**What agents did on 2026-12-01, besides building item 59**: each of reviews #4 to #9 was vetted by
+one agent and attacked by a second ([the verdicts](#the-six-new-reviews-the-verdicts-of-2026-12-01)).
+Nothing was submitted, no review's status was changed, and no write of the dashboard was pressed.
+
+### Item 59 in brief
+
+The full record is `data/item59/review.md`; the history entry is
+[item 59](#history-condensed). **What was found**: review #7's program is `C=3.3197...;
+for(n=1,15,print1(round(C*intnum(x=2,10^n,1/log(x))),", "))`; gp ran it at its default 38-digit
+precision, it reproduced 15 of 15 known terms and emitted a wrong a(37), then raised `round: precision
+too low in roundr` at n = 40, and the run was stored as `finished: program ended after verification`.
+Attempt #886 (review #9) died on a stack overflow and was stored the same way; its one new term is
+correct. **What was built**, in the order of the record:
+
+1. `verify.Stop.ENDED_IN_ERROR`: an end after verification that was a failure is no longer `finished`.
+   No dead end ([verification](verification-and-estimation.md#a-run-that-ended-on-an-error-after-verification-ended_in_error)).
+2. A gp precision error voids every new term of the run, whatever stopped it: `verified`, not
+   `extended`, and no review opens.
+3. A stop of our own keeps its name when gp had already failed, and its detail gains the fixed words
+   `verify.ALREADY_FAILED_NOTE`.
+4. `pari.real_arithmetic` and `pari.rounds_a_real`: a PARI part that computes with reals and also makes
+   an integer is refused for every form
+   ([strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic)).
+5. The model path: such a program is quoted under `codegen.REAL_ROUNDING_PROGRAMS_NOTE`, and the
+   sequence is left out of the `--model` draw (`real_rounding_program`).
+6. The card: a block for a program that rounds a real, flags `real_arithmetic` and `ended_in_error`;
+   the README: the matching warnings
+   ([dashboard](dashboard.md#what-the-card-says-about-a-result-flags-and-blocks)).
+
+**What it leaves open** is in
+[known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59):
+above all that nothing about gp was confirmed by running gp, that its sandbox-dependent tests have not
+run, that the rule over-reaches knowingly, and that a verified `ended_in_error` with no new term is
+cooled and re-run.
+
+### The six new reviews: the verdicts of 2026-12-01
+
+From the table at the end of `data/item59/review.md`, copied for this page. Each review was vetted by
+one agent and attacked by a second; **the reports were in the session's scratchpad and are not on
+disk, and nothing in this table was re-derived for this page.** It is a lead for the user's own
+review, not a substitute for it: OEIS does not accept terms or programs the submitter does not
+understand.
+
+| Review | Sequence | Verdict after both passes | Before submitting |
+|---|---|---|---|
+| #4 | A303261 | a(32) = 7694336 correct. The whole n = 8 block is a(32)..a(38) = 7694336, 9376133, 14012352, 18746875, 21736625, 41918031, 42354973, computed twice by agents and not by the pipeline; A303369 already lists three of them | the artifact holds one new term; the other six are not the pipeline's result |
+| #5 | A133380 | all 200 correct | drop a(254) and a(255) (an incomplete row); DATA to a(91) |
+| #6 | A054133 | all 200 correct (closed form proved) | DATA to a(24); the artifact's b-file has CRLF and one extra blank line |
+| #7 | A331877 | **a(37) is wrong in the artifact** (correct: 394349743757828972772249514248487985); the other 23 new terms correct; the entry's `%F` has `x/log(x)` for `1/log(x)` | **the card is blocked**: reject, or submit by hand from values recomputed independently ([operations](operations.md#a-card-blocked-because-its-program-rounds-a-real)) |
+| #8 | A214033 | all 96 correct; they follow from A214030's b-file | DATA to a(67) = 953 |
+| #9 | A379152 | a(29) = 536848942 correct (two independent full popcounts) | its run died on a stack overflow and is stored as `finished`; the card has no flag for it |
+
+Under item 59's rules the card of #7 is blocked and the other eight cards get no new block or flag
+(the item's second reviewer's result; [dashboard](dashboard.md#on-the-real-data)).
+
+### What must not be done unasked (2026-12-01)
+
+Everything in [the list of 2026-11-25](#what-has-not-been-done-and-must-not-be-done-unasked) still
+binds. In short, and with what is new:
+
+- **Do not commit or push.** Item 59 waits for its own request; so does the push of `7687773`.
+- **Never run `scripts/migrate_reviews_partB.py` on the real database.** The user's, once, by day, with
+  no daemon running.
+- **Never arm, disarm, start or stop the daemon**; do not run a sync, a session or `oeisbot attempt`
+  on your own initiative.
+- **Never touch a review**: no `oeisbot review set`, no `review check`, no click of a write on the
+  real dashboard (port 8765) and no POST to its three endpoints. **Seven reviews are open now and
+  every one is the user's to decide.**
+- **Do not "unblock" review #7** by narrowing `pari.rounds_a_real`, by turning the card's block into a
+  flag, or by editing its artifact.
+- **Do not narrow or widen the lists in `pari.py` without redoing the measurement**
+  (`data/item59/measure.py`).
+- **Do not lower `reserve_disk_bytes` or the daemon's 10 GiB to get a run or a green suite.** Ask for
+  disk space.
+- **Do not run `data/item58/mutate.py` or `data/item59/mutate.py`** unasked.
+- Nothing has been submitted to OEIS, by anyone, as far as the database shows (no review is
+  `submitted`).
+
+### The user's next steps on 2026-12-01, in order
+
+Each is the user's own. An agent may explain a step or check its result read-only; it does not do it.
+
+1. **Free disk space on `C:`.** The daemon needs 10 GiB free to start a run and the test suite's
+   sandbox tests need 8. By the building session's account the space is in another program's temporary
+   folder, outside this project. To see the figure: `Get-PSDrive C` in PowerShell, or `.venv\Scripts\oeisbot
+   daemon --status` during a night. **Then, by day and before 22:00, ask for the whole suite to be
+   run** (`.venv\Scripts\python -m pytest -q -p no:cacheprovider`; expected `1561 passed`, never yet
+   seen): that night the daemon runs item 59's code for the first time.
+2. **Migrate the `reviews` table, once.** By day, with no daemon running (`.venv\Scripts\oeisbot daemon
+   --status` must say `daemon is not running`):
+
+   ```
+   .venv\Scripts\python scripts\migrate_reviews_partB.py
+   ```
+
+   A good run prints `backup written and checked: ...` and `...: reviews migrated (N rows kept, 3
+   columns added, status `published` allowed, schema_version 3)`, where N should now be 9 (the older
+   text below says 3, the count of 2026-11-25; the 9 is an inference from the message's shape, not a
+   run). The steps, a trial on a copy first, every refusal and the way back are in
+   [operations](operations.md#migrating-the-reviews-table-once). Once it is run, the card of every
+   open review is blocked until a check has been stored for it within the last day, so seven reviews
+   will each need `oeisbot review check ID` or Check now, or the next night's check.
+3. **Set an OEIS name**: the first line of `data\oeis_name.txt`
+   ([operations](operations.md#the-name-on-the-to-submit-card)). Until then the card's two signed
+   lines are locked.
+4. **Review #1 (A385331): submit it by hand and record it**, or, if it was submitted on 2026-12-01 as
+   intended, record it: `.venv\Scripts\oeisbot review set 1 submitted --note "..."`, or Mark submitted
+   on the page ([the two ways](#the-users-next-steps-in-order), step 5 there). The material is
+   `data/review1/SUBMISSION.md`.
+5. **The six new reviews**, each on its own, with [the verdicts above](#the-six-new-reviews-the-verdicts-of-2026-12-01)
+   as a lead: read the program, check the terms yourself, trim as the table says, submit by hand,
+   record. **#7 first needs a decision**: reject it, or recompute its terms independently and submit
+   those by hand.
+6. **Say whether to commit item 59, and whether to push.** A push sends `7687773` too, and on this
+   machine needs `git -c http.sslBackend=schannel push`. Before a commit the whole suite should have
+   passed once (step 1).
+
+Still open from before, in no particular place in that order: whether to run `tests/test_sandbox.py`
+under the scheduled task, and whether to set `OEISBOT_UNDER_TEST=1` for coding agents
+([the list of 2026-11-25](#the-users-next-steps-in-order)).
+
+### Where item 59's record is
+
+`data/item59/` (local state, gitignored; `ls -l`, 2026-12-01, eight files dated that morning):
+
+| File | What it is |
+|---|---|
+| `review.md` | the item's record: what happened, the user's decision, what was built, both reviewers' findings one line each with what was done, and the verdict table for reviews #4 to #9. The reviewers' and vetters' full reports are not on disk |
+| `measure.py`, `measure.txt` | read-only measurement of the rule over the mirror, and its output: 5,359 entries with a PARI program, 5,832 parts, 235 computing with reals, 123 with a refused part (109 wholly), then the refused entries one per line and the 112 that compute with reals and are not refused |
+| `literals.py`, `literals.txt` | the decimal-literal forms in the corpus, in six groups (80 uses). It does not hold the `1e6` count the code's comment cites it for |
+| `mutate.py` | the mutation check, on a copy, driving `data/item58/mutate_partB.py`. **Never run unasked** |
+| `mutation.txt`, `mutate_console.txt` | its last run: 70 mutants, 1 not killed (the pool key, unjudged on the copy) |
+
+The same result is at `data/item58/mutation_partB_item59.txt`. Part B's records are where
+[the table of 2026-11-25](#where-the-record-is) says.
+
+### Checking the state on arrival (2026-12-01)
+
+All read-only, from `C:\gtest\OEISBot\OEISBot`. **Everything marked "moves nightly" is a reading of
+2026-12-01, not a baseline**: once the drive has room the daemon writes the database every night, and
+the figure to compare with is what that night's log says ran. The commands not repeated here (the
+refs, the lock file, `schtasks`) are in [the table of 2026-11-25](#checking-the-state-on-arrival).
+
+| Command | Read on 2026-12-01 |
+|---|---|
+| `ls MUTANT_IN_TREE.json` | `No such file or directory` |
+| `git log --oneline -3` | `7687773 Item 58 Part B: the dashboard's "To submit" page`, then `11f027e ...`, then `31d5b7e ...` |
+| `git rev-parse --short origin/main` | `11f027e`: Part B is not pushed |
+| `git status --short` | the 14 paths listed [above](#what-is-committed-and-what-is-not-2026-12-01), plus `CLAUDE.md`, `README.md` and the pages under `docs/` this pass changed, until item 59 is committed |
+| `.venv\Scripts\python -m pytest --collect-only -q -p no:cacheprovider` | last line `1561 tests collected in ...` |
+| `.venv\Scripts\python -m pytest -q -p no:cacheprovider` | **not yet seen passing at 1561.** About 100 failures that all say `disk_cap` mean `C:` has under 8 GiB free, not a defect |
+| `.venv\Scripts\python scripts\check_docs.py` | 0 link problems; the 5 expected IDENT lines |
+| `.venv\Scripts\python data\item49\recheck_numbers.py` | **it no longer ends `ALL CHECKS PASSED`, and that is the nights, not a fault**: its database, disk and pool baselines are those of 2026-11-25 and were not re-baselined by this pass, which was allowed to change its test total only (now 1561). Its git and test-total sections pass. Re-baselining it is a small job for whoever is next asked to touch counts |
+| `ls data/oeis_name.txt`, `ls data/oeisbot-before-partB.sqlite3` | both `No such file or directory`: no name set, migration not run |
+| `ls -l data/oeisbot.sqlite3*` | 8,044,544 bytes, `Dec  1 08:00`, no `-wal` or `-shm` beside it. Moves nightly |
+| `ls data/daemon` | `armed`, `heartbeat.json`, and `daemon-20261125.log` to `daemon-20261201.log` (seven logs). Moves nightly |
+| `.venv\Scripts\oeisbot daemon --status` | `daemon is not running`; `last daemon: stopped at 2026-12-01T13:00:00+00:00 UTC (the window 22:00-08:00 closed)`; the migration warning. Between 22:00 and 08:00 expect `daemon is running`, or a paused state while the drive is full. Moves nightly |
+| `.venv\Scripts\oeisbot review list` | nine reviews: #1 and #4 to #9 `new`, #2 and #3 `rejected` |
+| `.venv\Scripts\oeisbot queue --limit 0` | `2834 candidates ... left out 2516 ... (1502 no_supported_program, 623 all_programs_dead_ends, 391 verify_out_of_reach)`. Moves nightly |
+| `.venv\Scripts\oeisbot queue --all --limit 0` | `26900 candidates ... left out 135 ... (119 real_rounding_program, 12 too_few_known_terms, 4 conjectural_program)`. Moves nightly |
+| `git -C data/oeisdata rev-parse HEAD` | `68da2221a4b58e5334cd46892c412e33ec12effa`. Moves nightly |
+| `ls data/oeisdata/.git/*.lock` | `No such file or directory` |
+
+The database's counts, with the command of [the older table](#checking-the-state-on-arrival)
+(`sqlite3.connect('file:data/oeisbot.sqlite3?mode=ro', uri=True)`): `[929, 41, 9, 1062, 8, 25202]`,
+then the nine reviews as above, then `synced_at` and `pulled_at` both `2026-12-01T03:03:00+00:00`.
+**What must not change without the user: the nine review rows' statuses.** Take a fresh reading
+before any agent or harness run of your own, and do such runs by day.
+
+**This documentation pass ran**, at its end: `python -m pytest -q -p no:cacheprovider
+tests\test_docs.py`, which **skips its three guards** when it is run alone (they compare the docs
+with a whole collection, and say so); `scripts/check_docs.py`; and
+`data/item49/recheck_numbers.py`, whose test-total section reads the same eight places. The per-file
+table and the collected-counts paragraph were compared with `--collect-only` by hand-run script, not
+by the guards. **So the three documentation guards have not been seen passing either**: they run
+with the whole suite. It ran no other test.
+
 ## Resume here (2026-11-25)
+
+**Superseded on 2026-12-01 by [the section above](#resume-here-2026-12-01), and kept as the record of
+2026-11-25.** What is no longer true in it: Part B is committed (`7687773`, not pushed); the daemon
+has run six nights; there are nine reviews, not three; the database's baseline (280 attempts and the
+rest) is history; and the test total is 1561, not 1447. What still holds: the migration is not run,
+no OEIS name is set, review #1 is `new`, and every rule about what an agent must not do.
 
 First written on the user's request, 2026-11-23 ("Update the functionality to have safeguard to avoid
 incidents like this again. Also update documentation so I can clear context without losing progress."),
@@ -1178,6 +1550,7 @@ committed and pushed (`f0081d9` for items 34 to 54, `a6ae951` for item 55, `31d5
 `11f027e` for items 57 and 58 Part A together, 2026-11-25; `git log -4 --oneline`); until that day items
 57 and 58 were built and uncommitted, in the same working tree and partly in the same files.
 The user commits, so do not commit or push unless asked.
+**(2026-12-01: Part B is committed as `7687773`, not pushed, and the build that is uncommitted now is history item 59; [resume here](#resume-here-2026-12-01). The sentence that follows is of 2026-11-25.)**
 **One build is open: item 58's Part B**, the dashboard's "To submit" page, decided on 2026-11-19, started
 on 2026-11-25 on the user's decision; all four slices (the card's contents, the stored live check, the three narrow writes, the page) were built and reviewed that day and are uncommitted, and the real `reviews` table is not migrated; the user asked for the parts to be built one at a time, each reviewed by adversarial agents.
 **Four more things are the user's alone**: one `oeisbot sync` by hand before the first unattended night,
@@ -1240,7 +1613,7 @@ it is `origin/main`.** The user chose "Commit item 55 first" on 2026-11-17, so t
 the answer included the push. The push waited a day: the suite could not be run whole until the disk had room (see
 item 56), and it was made on 2026-11-18 after 634 tests passed and a fetch showed `origin/main` still at `f0081d9`. **Item 56 is commit
 `31d5b7e` ("Item 56: the dashboard defect sweep"), on top of `a6ae951`, pushed on 2026-11-18 after 634 tests
-passed, and it was `origin/main` until 2026-11-25. Items 57 and 58 Part A are commit `11f027e` ("Items 57 and 58 Part A: the roadmap tie-up and `oeisbot daemon`"), on top of `31d5b7e`, made on 2026-11-25 on the user's "commit items 57 and 58" and pushed the same day on the user's "push"; it is `HEAD` and `origin/main`** (`git log -1 --oneline` and `git rev-parse --short origin/main`, 2026-11-25), and holds 53 files, 9,701 insertions and 285 deletions (`git show --stat 11f027e`). They are one commit because the two items share files, `oeisbot/attempt.py`, `db.py`, `verify.py`, `cli.py`, `dashboard/app.py` and the docs among them, so they could not be committed apart without splitting hunks. Left out of it on purpose: `oeisbot-daemon.xml` at the root, the task definition the user generated, which stays untracked. `data/item49/recheck_numbers.py` checks that `11f027e` is on `origin/main`, in `HEAD`'s history and holds 53 files. Until 2026-11-25 this paragraph said the two items were in the working tree, uncommitted. Part B of item 58, started that day, is uncommitted work in progress on top of it; `git status` is the authority on which files. Item 55's plan, critic, timing
+passed, and it was `origin/main` until 2026-11-25. Items 57 and 58 Part A are commit `11f027e` ("Items 57 and 58 Part A: the roadmap tie-up and `oeisbot daemon`"), on top of `31d5b7e`, made on 2026-11-25 on the user's "commit items 57 and 58" and pushed the same day on the user's "push"; it is `HEAD` and `origin/main`** (`git log -1 --oneline` and `git rev-parse --short origin/main`, 2026-11-25), and holds 53 files, 9,701 insertions and 285 deletions (`git show --stat 11f027e`). They are one commit because the two items share files, `oeisbot/attempt.py`, `db.py`, `verify.py`, `cli.py`, `dashboard/app.py` and the docs among them, so they could not be committed apart without splitting hunks. Left out of it on purpose: `oeisbot-daemon.xml` at the root, the task definition the user generated, which stays untracked. `data/item49/recheck_numbers.py` checks that `11f027e` is on `origin/main`, in `HEAD`'s history and holds 53 files. Until 2026-11-25 this paragraph said the two items were in the working tree, uncommitted. Part B of item 58, started that day, was uncommitted on top of it until 2026-12-01, when it became commit `7687773` ("Item 58 Part B: the dashboard's "To submit" page"; 36 files, 10,047 insertions and 438 deletions by `git show --stat 7687773`), made on the user's "commit" and **not pushed**: `origin/main` is still `11f027e` (`git rev-parse --short origin/main`, 2026-12-01). History item 59 (2026-12-01) is uncommitted on top of that; `git status` is the authority on which files. Item 55's plan, critic, timing
 scripts, mutation runs and audits are in the gitignored `data/item55/`, item 56's in `data/item56/`. **It wrote nothing to the live
 database, and nor did item 56:** on 2026-11-18 `data/oeisbot.sqlite3` still has the modification time of item 54's
 snapshot (2026-10-13 21:30) and the one snapshot in it, and the sync snapshot was timed on a `VACUUM INTO`
@@ -1265,7 +1638,7 @@ first night the armed daemon runs, the database is written every night**, and th
 complete list of what changed it: the nights' own record is `data/daemon/daemon-YYYYMMDD.log` and the
 `sessions` table.
 
-1447 tests pass and `scripts/check_docs.py` reports no link problems. (The 1447 is the whole suite run on 2026-11-25 with all four slices of item 58's Part B in the working tree, uncommitted, by the documentation pass for slices 3 and 4 after these pages carried the new counts: 1447 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 122 more than with slices 1 and 2, of which 111 are new cases in `tests/test_dashboard.py` (91 to 202), 10 in `tests/test_reviews_partB.py` (73 to 83) and 1 in `tests/test_daemon.py` (110 to 111); slice 4 is frontend and added no Python test. Before it, 1325 was the whole suite run earlier the same day with slices 1 and 2, by the documentation pass for slice 2: 1325 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 204 more than with slice 1 alone, of which 101 are the new `tests/test_livecheck.py`, 73 the new `tests/test_reviews_partB.py`, 18 new cases in `tests/test_submission.py`, 9 in `tests/test_daemon.py`, 2 in `tests/test_dashboard.py` and 1 in `tests/test_guard.py`. Before it, 1121 was the whole suite run earlier the same day with slice 1 alone, by the documentation pass for that slice: 1121 collected, 218 more than before, of which 190 were the new `tests/test_submission.py` and 28 new cases in `tests/test_dashboard.py`. Before it, 903 was the whole suite run on 2026-11-23 with items 57 and 58 in the working tree, section F's safeguards included, by the documentation pass for section F after these pages carried the new counts: 903 passed, the 3 documentation guards included. The run before it, 886 passed, was the audit of item 58's docs earlier the same day. Before that the last full run was the final audit's, `data/item58/final_audit.md`: 883 passed, the 3 guards failing by design until the docs caught up. `C:` had 31 GB free that day.) Every decision made so far is in the
+1561 tests pass and `scripts/check_docs.py` reports no link problems. **For the 1561 that first clause is not yet true and must be read as "are collected"**: 1561 is the count of `python -m pytest --collect-only -q -p no:cacheprovider` on 2026-12-01 with history item 59 in the working tree, uncommitted (114 more than 1447: 73 in `tests/test_pari.py`, the new `tests/test_endings.py` with 29, 7 in `tests/test_submission.py`, 2 each in `tests/test_codegen.py` and `tests/test_recheck.py`, 1 in `tests/test_attempt.py`), and no whole run of them has passed, because the drive was too full for the sandbox that day; the one whole run made, by the building session's account, ended 1451 passed and 104 failed of 1555. The sentence keeps its old shape because `tests/test_docs.py` finds the total by it. (The last total that did pass whole is 1447: the 1447 is the whole suite run on 2026-11-25 with all four slices of item 58's Part B in the working tree, uncommitted, by the documentation pass for slices 3 and 4 after these pages carried the new counts: 1447 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 122 more than with slices 1 and 2, of which 111 are new cases in `tests/test_dashboard.py` (91 to 202), 10 in `tests/test_reviews_partB.py` (73 to 83) and 1 in `tests/test_daemon.py` (110 to 111); slice 4 is frontend and added no Python test. Before it, 1325 was the whole suite run earlier the same day with slices 1 and 2, by the documentation pass for slice 2: 1325 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 204 more than with slice 1 alone, of which 101 are the new `tests/test_livecheck.py`, 73 the new `tests/test_reviews_partB.py`, 18 new cases in `tests/test_submission.py`, 9 in `tests/test_daemon.py`, 2 in `tests/test_dashboard.py` and 1 in `tests/test_guard.py`. Before it, 1121 was the whole suite run earlier the same day with slice 1 alone, by the documentation pass for that slice: 1121 collected, 218 more than before, of which 190 were the new `tests/test_submission.py` and 28 new cases in `tests/test_dashboard.py`. Before it, 903 was the whole suite run on 2026-11-23 with items 57 and 58 in the working tree, section F's safeguards included, by the documentation pass for section F after these pages carried the new counts: 903 passed, the 3 documentation guards included. The run before it, 886 passed, was the audit of item 58's docs earlier the same day. Before that the last full run was the final audit's, `data/item58/final_audit.md`: 883 passed, the 3 guards failing by design until the docs caught up. `C:` had 31 GB free that day.) Every decision made so far is in the
 table below; what could come next is in [next steps](#open-offers-and-next-steps).
 
 ## Offers G, H and F, one at a time (done)
@@ -1453,7 +1826,9 @@ critic's findings, summarised in history item 41.
 3. **Confirm the machine is still set up** (every command should succeed without reinstalling):
 
    ```
-   .venv\Scripts\python -m pytest            # expect 1447 passed (on an otherwise idle machine: history item 30).
+   .venv\Scripts\python -m pytest            # expect 1561 passed (on an otherwise idle machine: history item 30).
+                                             # NOT YET SEEN at 1561 (2026-12-01, item 59): the drive was too full for
+                                             # the sandbox that day; 1447 passed on 2026-11-25.
                                              # 90 failures that all say disk_cap mean C: has under 8 GiB free, not a bug
                                              # (that count of 90 is item 56's; item 58 added tests that run the sandbox).
                                              # No test can touch the real database, mirror or network any more:
@@ -1762,7 +2137,9 @@ critic's findings, summarised in history item 41.
 
 ## Where things stand
 
-- **Build:** all eight steps of the [design spec](design-spec.md) are implemented, with 1447 passing tests.
+- **Build:** all eight steps of the [design spec](design-spec.md) are implemented, with 1561 passing tests
+  (1561 collected on 2026-12-01 with history item 59 in the tree; **not yet seen passing as a whole**,
+  the drive being too full for the sandbox that day; 1447 passed on 2026-11-25).
 - **The daemon is armed since 2026-11-25, by the user, and tests cannot reach the real project by two
   independent layers** (item 58, section F, 2026-11-23; commit `11f027e`). `oeisbot daemon` runs a night
   only where a person has run `oeisbot daemon --arm` (a file, `data/daemon/armed`; the user wrote it on
@@ -1795,7 +2172,7 @@ critic's findings, summarised in history item 41.
   keeps its sequence out of the draw (recording review #1 as `rejected` would no longer return A385331
   to it). `queue` went 3,357 → 3,359 and `queue --all`'s left-out count 18 → 16 (on the 2026-09-17
   mirror; since the sync of 2026-11-25 the two lines are 3,367 / 1,987 and 27,015 / 15).
-- **Part B is decided, and was built on 2026-11-25: all four slices, reviewed, uncommitted, never used on the real database, which is not migrated** (item 58): a "To submit" page on the dashboard listing results not
+- **Part B is decided, and was built on 2026-11-25: all four slices, reviewed, committed on 2026-12-01 as `7687773` (not pushed), never used on the real database, which is not migrated** (item 58): a "To submit" page on the dashboard listing results not
   yet on OEIS, with narrow writes for review status, a Submit button that only opens oeis.org beside
   copy buttons, and the user closing reviews. Plan: `data/item58/plan.md`.
 - **The dashboard had a defect sweep** (item 56, 2026-11-17 and 18), **committed and pushed as `31d5b7e`**. Item 57 then changed the server (two more API fields), so a
@@ -2012,8 +2389,8 @@ critic's findings, summarised in history item 41.
   (item 56), and one on 2026-11-25, **`11f027e` (items 57 and 58 Part A, 53 files), on the user's "commit
   items 57 and 58", pushed on the user's "push": it is `HEAD` and `origin/main`** (`git log -1 --oneline`,
   `git rev-parse --short origin/main`, 2026-11-25). Until that day `31d5b7e` was both and items 57 and 58
-  were uncommitted on top of it. **Part B of item 58, started and built 2026-11-25 (all four slices), is uncommitted on top of
-  `11f027e`**, and `oeisbot-daemon.xml` at the root is untracked on purpose. (This bullet said until
+  were uncommitted on top of it. **Part B of item 58, started and built 2026-11-25 (all four slices), is commit `7687773` on top of
+  `11f027e` since 2026-12-01, not pushed; history item 59 (2026-12-01) is uncommitted on top of that**, and `oeisbot-daemon.xml` at the root is untracked on purpose. (This bullet said until
   2026-11-23 that `f0081d9` was `HEAD` and that nothing was uncommitted, which had been untrue since
   2026-11-18.) What is committed
   is in [what is committed](#what-is-committed), the one place to update when this changes (the
@@ -2065,7 +2442,8 @@ critic's findings, summarised in history item 41.
 | `data/item46/` | 12 files and a `critic/` subfolder with 8 more, all with a `README.md`: item 46's evidence, harnesses and the critic's scripts from all three of its passes. **`mutateA.py`** is to be re-run before changing `verify.on_line`'s parse block, `pari._drivable` or `build_candidates`' structure (13 mutations, 13 caught; whole suite per mutation; line-ending aware). **`classify_m1.py` is kept as the record of a mistake** -- the static check that was measured wrong on 5 of 32 and therefore does not ship. **`pool_diff.py`** reproduces the 3,448 -> 3,434 diff by emulating the old builder on top of the new code. Safe to delete once item 46 is accepted |
 | `data/runs/` | **290** files (268 until session 12 added 22 on 2026-09-30 — five of its 27 runs accepted no term and so wrote no log; 247 until session 11 added 21 on 2026-09-29 — four of its 25 runs accepted no term and so wrote no log; 198 until session 10 added 49) (term logs and generated programs from the runs above; a run that stopped at its first term has no term log, so 35 of the older run rows name one that was never created. Rows written since the item-32 fix leave `extra.log` out instead) |
 | `data/item58/` | 18 files and a `__pycache__` (`ls`, 2026-11-23; 15 before section F added `safeguards.md`, `mutants4.py` and `mutation_slice4.txt`, each described in [where the record is](#where-the-record-is)): item 58's plan (`plan.md`, with the user's decisions), the three slice notes with every review finding and what was done (`slice1.md`, `slice2.md`, `slice3.md`), `final_audit.md` (the fifth reviewer's 14 findings and what each changed, with what it could not verify), `docs_owed.md` (a reviewer's list of doc sentences the change made false), `measure_pool.py` (read-only: the pool at each tier, and the `verify_timeout` rows by CPU share) with its outputs `pool_before.txt`, `pool_after_slice1.txt` and `pool_final.txt`, and the mutation sets `mutate.py` and `mutants3.py` with their last runs `mutation_slice1.txt`, `mutation_slice2.txt`, `mutation_slice3.txt` (29, 16 and 107 mutants, none surviving; the slice-3 file is one run of 106 with 2 not killed, then a note that those were fixed, a 107th added and the four re-run and killed). **`mutate.py` changes the working tree while it runs: nothing else may read, run or edit the code meanwhile** ([development](development.md#mutation-sets-for-item-58)). **Keep `plan.md` until Part B is built**: it is that part's plan |
-| `data/daemon/`, `data/writer.lock` | **both exist since 2026-11-25** (`ls -la`, that day): `data/daemon/` holds `armed` (34 bytes, written by the user's `oeisbot daemon --arm` at 11:28), `daemon-20261125.log` (the watched run's five lines), `heartbeat.json` (state `stopped`) and a leftover `stop` from that run, which the next start removes; `data/writer.lock` is 0 bytes. **The daemon is armed; do not delete `armed`, and do not create it if it is gone: both are the user's.** A log file is added per local day from the first night on. Until 2026-11-25 they did **not exist** (`ls`, 2026-11-23, 11:38): the daemon had never run here, it was not armed, and no locked command had run since the lock was built. (A `data/daemon/` holding a stray `stop`, and for a moment an `armed`, was created by a mutant on the morning of 2026-11-23 and removed: item 58, section F.) The first holds `armed` (written only by `oeisbot daemon --arm`, the user's step), `heartbeat.json`, `stop` (while a stop is pending) and `daemon-YYYYMMDD.log` files; the second is the writers' lock, whose contents only describe the holder ([data and schema](data-and-schema.md#directory-layout)) |
+| `data/item59/` | 8 files (`ls -l`, 2026-12-01): history item 59's record `review.md` (keep it: it also holds the only copy of the verdicts on reviews #4 to #9), the read-only measurements `measure.py` / `measure.txt` and `literals.py` / `literals.txt`, and the mutation check on a copy, `mutate.py` (never run unasked) with `mutation.txt` and `mutate_console.txt`; described in [where item 59's record is](#where-item-59s-record-is) |
+| `data/daemon/`, `data/writer.lock` | **(On 2026-12-01 `data/daemon/` holds `armed`, `heartbeat.json` and seven logs, `daemon-20261125.log` to `daemon-20261201.log`; what follows is of 2026-11-25.)** **both exist since 2026-11-25** (`ls -la`, that day): `data/daemon/` holds `armed` (34 bytes, written by the user's `oeisbot daemon --arm` at 11:28), `daemon-20261125.log` (the watched run's five lines), `heartbeat.json` (state `stopped`) and a leftover `stop` from that run, which the next start removes; `data/writer.lock` is 0 bytes. **The daemon is armed; do not delete `armed`, and do not create it if it is gone: both are the user's.** A log file is added per local day from the first night on. Until 2026-11-25 they did **not exist** (`ls`, 2026-11-23, 11:38): the daemon had never run here, it was not armed, and no locked command had run since the lock was built. (A `data/daemon/` holding a stray `stop`, and for a moment an `armed`, was created by a mutant on the morning of 2026-11-23 and removed: item 58, section F.) The first holds `armed` (written only by `oeisbot daemon --arm`, the user's step), `heartbeat.json`, `stop` (while a stop is pending) and `daemon-YYYYMMDD.log` files; the second is the writers' lock, whose contents only describe the holder ([data and schema](data-and-schema.md#directory-layout)) |
 | `data/oeisdata/.git` | holds a pack and a `FETCH_HEAD` from the one real `git fetch` item 58's review incident ran on 2026-11-22 (by `data/item58/slice3.md`; harmless, the next sync uses them). The 0-byte `index.lock` it left was removed the same day; on 2026-11-23 there is no `*.lock` file in that directory and `HEAD` is still `9566689` (`ls`, `git rev-parse`). On 2026-11-25, after the user's sync and the watched run's unfinished fetch, there is still no `*.lock` file and `HEAD` is `be2f360122` |
 | `data/scratch/` | 32 leftover directories (`ls data/scratch \| wc -l`, 2026-11-25), with names such as `test-...`, `smoke-...` and `bigalloc-...`; who left each was not traced. There were 34 on 2026-11-23 (the same before and after a run of the suite), `A000079-python-...` among them. The daemon's recovery removes only those named like a run's (`A123456-<language>-<8 hex>`) and at least 6 hours old: 2 of the 34, and the watched run of 2026-11-25 removed exactly those two (its log's first line). The rest are safe to delete by hand while nothing is running |
 | `data/pending/` | exists and is **empty**. Created by session 7's win, which saved `attempt-139.json` before its re-check and deleted it after the re-check succeeded, so only `_save_pending` has ever run — `_load_pending` is still unexercised |
@@ -5851,7 +6229,111 @@ killed` with the tree reported changed, the building session having added the un
     that evening, on this working tree and the old table. Nothing was committed, no row of the real
     database was written, and nothing was submitted.
 
+    **Added 2026-12-01: Part B was committed that day as `7687773`** ("Item 58 Part B: the
+    dashboard's "To submit" page", 36 files, 10,047 insertions and 438 deletions; `git show --stat
+    7687773`), on the user's "commit", and not pushed (`origin/main` is `11f027e`). The migration was
+    still not run; the user said that day they will run it themselves.
+
+59. **A crashed run recorded as a clean end, and a wrong term from a rounded real: `ended_in_error`
+    and the refusal of programs that make integers from real arithmetic (2026-12-01).** The record
+    is `data/item59/review.md`; what is said here of the session, the reviewers and the vetting is
+    from that file and from the building session's account, and what a command could check was
+    checked by the documentation pass (it says which).
+
+    *How it started.* The daemon ran six nights from 2026-11-25 (sessions 13 to 41, attempts #281 to
+    #929, by read-only query) and opened six reviews, #4 to #9. On 2026-12-01 each was vetted by one
+    agent and attacked by a second. Five held. **Review #7 (A331877, attempt #741) carries a wrong
+    term**: the entry's program is `C=3.3197...; for(n=1,15,print1(round(C*intnum(x=2,10^n,1/log(x))),",
+    "))`, gp ran it at its default 38-digit real precision, it reproduced 15 of 15 known terms, and
+    it emitted a(37) = ...487986 where two independent recomputations (130 and 220 digits) give
+    ...487985; a(38) and a(39) came out right; at n = 40 gp raised `round: precision too low in
+    roundr` and gave up. The run was stored as `finished: program ended after verification`. Attempt
+    #886 (A379152, review #9) died on `binomial: the PARI stack overflows !` and was stored the same
+    way; its one new term is correct. (Seen by the documentation pass: both rows and both READMEs
+    say `finished`; both `run.json` files hold those stderr lines with `exit_code` 0.) So two
+    defects: a crashed run recorded as a clean end, and a class of program whose new terms the
+    verification gate cannot vouch for.
+
+    *The decision.* Asked how to treat programs that round a real result (refuse; confirm at two
+    precisions; warn only), the user chose **refuse**: "Fix the pipeline first. That's critical
+    functionality." A second run at double precision was the alternative weighed in the code's
+    comment: a constant typed with 42 digits defeats it, both runs being then wrong alike.
+
+    *Built* (uncommitted). (1) `verify.Stop.ENDED_IN_ERROR`: a run that ends by itself after
+    verification because it failed (a gp error with exit 0, a non-zero exit, an error the runner
+    reported, the sandbox stopping it) is no longer `finished`; the detail names the error; no dead
+    end. (2) A gp precision error (`precision too low in roundr|truncr|floorr`) voids every new term
+    of the run, whatever stopped it: `verified`, not `extended`, no review. (3) A stop of our own
+    keeps its name when gp had already failed, its detail gaining `verify.ALREADY_FAILED_NOTE`. (4)
+    `pari.real_arithmetic` and `pari.rounds_a_real`: a PARI part that computes with reals and also
+    makes an integer (`round`, `floor`, `ceil`, `truncate`, `\`, `\/`, `contfrac`, `bestappr`) is
+    refused for every form. (5) The model path: such a program is quoted under
+    `codegen.REAL_ROUNDING_PROGRAMS_NOTE`, and the sequence is left out of the `--model` draw
+    (`real_rounding_program`). (6) The card: a block for a program that rounds a real, a flag for
+    real arithmetic without rounding, a flag for a run that ended on an error; the README: the
+    matching warnings, and `|` escaped in its "Why it stopped" row. Also a row in `stats --forms`
+    (`cli.form_bucket`).
+
+    *Measured* (`data/item59/measure.txt`, read by the documentation pass). On the mirror of
+    2026-12-01, 5,359 `more` entries have a PARI program (5,832 parts); 235 compute with reals, 123
+    have a refused part (109 with every PARI part refused), 112 run with a warning. The first
+    version of the rule, before the detector's review, gave 212 and 75 (`review.md`).
+
+    *Reviewed.* Reviewer A, on how an ending is recorded, 7 findings, all taken but the docs (this
+    pass) and one question left open: a stop of our own hid an error the program had already hit;
+    for #886's stderr the detail dropped the line naming the error; the README row broke on ` | `;
+    a flag was not enough for the precision case (hence the void); gp's debug output read as an
+    error; the sandbox's own stop reason was lost; three doc passages were false. Left open: whether
+    a verified `ended_in_error` with no new term should be a dead end. Reviewer B, on the detector,
+    14 findings (H1 to H3, M1 to M4, L1 to L7 in `review.md`): integer division on a real not refused (36 entries, 26 real); `n^(1/2)` not seen;
+    the model path could reintroduce the hazard; `contfrac` and `bestappr`; four functions and
+    precision settings missing; 33 of 37 single-name deletions surviving the tests; `1.5e3` and
+    `1e-3` missed; the reason claiming a meeting the rule does not establish. Left: a real as a
+    loop bound is flagged only; three spellings with no corpus hit; the card's block has no exit;
+    block and flag can both appear for a hand-made folder. Reviewer B's reading of the first 75
+    refused parts: 64 feed a rounded real into a term or a decision, 9 only into a bound or a size,
+    2 are exact after all.
+
+    *Mutation, on a copy* (`data/item59/mutate.py`). The result file ends `70 mutants, 1 not killed;
+    the working tree and the real project are as they were` (read by the documentation pass, with
+    69 `killed` lines). The one, the `real_rounding_program` key in `attempt.py`, is unjudged on the
+    copy, where `tests/test_attempt.py` is skipped whole, and by the building session's account was
+    shown killed in the real tree by a stand-in pytest plugin. The first run had 29 survivors, 25
+    of them because the ending tests sat in `tests/test_verify.py`, skipped whole without the
+    sandbox runtime: hence the new `tests/test_endings.py`.
+
+    *The counts.* 1561 tests collected (`python -m pytest --collect-only -q -p no:cacheprovider`,
+    2026-12-01), 114 more than Part B's 1447; 122 node tests, unchanged. **No whole-suite pass**:
+    the drive had under 2 GiB free by the building session's account and the sandbox needs 8; its
+    one whole run ended 1451 passed and 104 failed of 1555, the failures being the sandbox tests
+    and the documentation guards.
+
+    *The pools* (run by the documentation pass): `oeisbot queue --limit 0` 2,834 with 2,516 left
+    out (1,502 / 623 / 391), `oeisbot queue --all --limit 0` 26,900 with 135 left out (119
+    `real_rounding_program`, 12, 4). Against 2026-11-25's 3,367 / 1,987 and 27,015 / 15 the change
+    is the nights' rows and syncs and this item's refusal together, and the two lines do not say
+    how much is which.
+
+    *Not done, and could not be checked by anyone*: anything that needs gp to run (`\` on a real
+    past its precision, `x^(1/2)` on perfect powers, whether `Pi()` parses), and every test that
+    launches the sandbox. *Not done*: a commit; the push of `7687773`; the migration; any change to
+    a review. Stored rows and written folders were not rewritten: #741 and #886 stay `finished`.
+    **Nothing was submitted and no review's status was changed.** The verdicts on reviews #4 to #9
+    are in [resume here](#the-six-new-reviews-the-verdicts-of-2026-12-01).
+
 ## Open offers and next steps
+
+**Open on 2026-12-01.** No offer waits for an answer. Part B is committed (`7687773`, not pushed).
+**Waiting on the user, in order**: disk space on `C:` (the daemon is paused without 10 GiB free and
+the suite cannot run whole without 8); the migration of the live `reviews` table, which the user said
+they will run; an OEIS name; review #1's submission and its recording; the six new reviews (#4 to #9),
+of which #7 carries a wrong term and is blocked; and whether to commit history item 59 and to push.
+The ordered list with a command for each is
+[the user's next steps on 2026-12-01](#the-users-next-steps-on-2026-12-01-in-order). **Open questions
+item 59 left, none of them asked yet**: whether a verified `ended_in_error` run with no new term
+should become a dead end; and whether the Review inbox should repeat the two new warnings
+([known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59)).
+What follows was written on 2026-11-25 and is kept as that day's list.
 
 **Open on 2026-11-25.** No offer waits for an answer. **Two things are being asked of the user**:
 whether and when to run the migration of the live `reviews` table, which Part B's stored check and

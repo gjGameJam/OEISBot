@@ -126,7 +126,22 @@ then picks sequences with `select.candidates` and `select.pick`.
   `no_supported_program`, 394 `verify_out_of_reach`, 138 `all_programs_dead_ends`) and the `--all` pool
   is 27,015 with 15 left out (11 `too_few_known_terms`, 4 `conjectural_program`), from `oeisbot queue
   --limit 0` and `oeisbot queue --all --limit 0` that day; these are the last figures taken before the
-  daemon's nights, which move them with every sync and session. `oeisbot queue` and `oeisbot pick` apply the same check
+  daemon's nights, which move them with every sync and session. **On 2026-12-01**, after six nights of
+  the daemon and with history item 59's refusal in the working tree, the same two commands printed
+  `2834 candidates ... left out 2516 that could only be skipped (1502 no_supported_program, 623
+  all_programs_dead_ends, 391 verify_out_of_reach)` and `26900 candidates ... left out 135 that could
+  only be skipped (119 real_rounding_program, 12 too_few_known_terms, 4 conjectural_program)` (run for
+  this page). **The change from the 2026-11-25 figures has two causes that these two lines cannot
+  separate**: the nights' new attempt rows and syncs (649 rows, #281 to #929 by read-only query that day,
+  490 of them `verify_timeout`, and a mirror pulled every night), and item 59's refusal of programs that round a real
+  ([strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic)). Only the
+  `real_rounding_program` count, 119, is the item's alone, because that key did not exist before it;
+  in the PARI pool a refused sequence is counted under `no_supported_program` with everything else
+  there. `real_rounding_program` is the second `left_out` key, after `conjectural_program`, that is a
+  selection policy and not the skip an attempt would record: it is returned only with the model on, for
+  a sequence that has no PARI program left to run and at least one part refused for rounding a real
+  (`Runnable._why_not`, after the conjectural check), and a targeted `oeisbot attempt A... --model`
+  still runs the model. `oeisbot queue` and `oeisbot pick` apply the same check
   with the default budgets (`--all` standing for the `--model` pool); `fetch-bfiles` and the dashboard's
   Queue tab do not.
 - **Difficulty.** Recomputed from the current row at pick time (so b-file facts gathered since the last
@@ -317,8 +332,12 @@ If no program ran (`PariPlan.nothing_to_run`):
   term infeasible with no more of the budget it ran out of";
 - otherwise `no_supported_program`, with the reasons each PARI block was rejected — including
   "the program describes itself as \<word\> (a conjectural program cannot extend the sequence)", the
-  one rejection that refuses a part whose program would otherwise have run
-  ([strategies](strategies.md#programs-whose-author-calls-them-conjectural)).
+  first rejection that refuses a part whose program would otherwise have run
+  ([strategies](strategies.md#programs-whose-author-calls-them-conjectural)), and since history item 59
+  (2026-12-01) the second: "makes integers in a program that computes with real numbers (it uses
+  \<how\>, and computes with \<what\>): its integers depend on the working precision, which reproducing
+  the known terms cannot check"
+  ([strategies](strategies.md#programs-that-make-integers-from-real-number-arithmetic)).
 
 A skip row from the model stage takes precedence: with `--model` and fewer than 3 known terms, a
 sequence whose PARI programs were all out of reach is recorded as `too_few_known_terms`. A sequence whose
@@ -351,6 +370,13 @@ Every program, from either strategy, goes through the verification harness in th
   (`verify.Harness.on_line`): the sandbox ends the job only after the halting callback has returned, so
   lines can still arrive, and a run stopped during verification could otherwise be recorded as
   verified. The one line still acted on is the driver's contract error, which can only void new terms.
+- A program that ends by itself after verification is recorded as `finished` only when nothing says it
+  failed; when the runner reported an error, the exit code was not 0, or gp printed an error and
+  abandoned the file (it still exits 0), the stop is `ended_in_error` and the detail names the error
+  (history item 59, 2026-12-01). It retires nothing, like `finished`. One error does more: a gp
+  `precision too low in ...` error voids every new term of the run, whatever had stopped it, so the row
+  is `verified` and stage 7 never starts
+  ([verification](verification-and-estimation.md#a-run-that-ended-on-an-error-after-verification-ended_in_error)).
 
 Full rules: [verification and estimation](verification-and-estimation.md).
 
@@ -436,7 +462,7 @@ The folder contents are described in [data and schema](data-and-schema.md#artifa
 
 ### The stored live check: `oeisbot.livecheck`
 
-History item 58, Part B, slice 2 (2026-11-25; uncommitted). The re-check above is asked once, at the
+History item 58, Part B, slice 2 (2026-11-25; commit `7687773` since 2026-12-01, not pushed). The re-check above is asked once, at the
 moment a win is recorded. A review can then wait for weeks, and whether its terms are still
 unpublished is a different question asked later and repeatedly: by the daemon once a night for every
 open review ([daemon](daemon.md#the-nightly-review-check)) and by `oeisbot review check ID`

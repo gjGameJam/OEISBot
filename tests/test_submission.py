@@ -920,3 +920,68 @@ def test_a_live_index_of_the_wrong_shape_is_dropped_not_shown(folder):
 def test_the_cards_live_states_are_the_tables():
     from oeisbot import db
     assert submission.LIVE_STATES == db.LIVE_STATES
+
+
+# ---- item 59: real arithmetic, and a run that ended on an error --------------------------------------------
+
+def test_a_program_that_rounds_a_real_blocks_the_card(folder):
+    """A block, not a flag: review #7's program rounded a real at gp's default precision, reproduced every
+    known term and put a wrong a(37) into the card's DATA line and both downloads."""
+    (folder / "program.gp").write_text("a(n) = round(Pi*n^2);\n")
+    c = card(folder)
+    assert len(c["blocked"]) == 1
+    assert c["blocked"][0].startswith("program.gp makes integers in a program that computes with real numbers "
+                                      "(it uses `round`, and computes with `Pi`): ")
+    assert "before anything is submitted" in c["blocked"][0]
+    assert c["data_line"] is None and c["e_line"] is None and c["bfile"]["downloads"] is None
+    assert kinds(c) == []                                    # the block says it; no second notice
+
+
+def test_the_executed_file_alone_can_block_for_rounding(folder):
+    (folder / "executed.gp").write_text(PROGRAM + "\nfor(n=1, +oo, oeisbot_emit(floor(n*1.5)));\n")
+    c = card(folder)
+    assert len(c["blocked"]) == 1
+    assert c["blocked"][0].startswith("the executed file makes integers in a program that computes with real "
+                                      "numbers (it uses `floor`, and computes with a decimal literal): ")
+
+
+def test_real_arithmetic_with_nothing_rounded_is_flagged_and_blocks_nothing(folder):
+    (folder / "program.gp").write_text("a(n) = if(sqrt(n) > 2.5, 1, 0);\n")
+    c = card(folder)
+    assert kinds(c) == ["real_arithmetic"] and c["blocked"] == [] and c["data_line"] is not None
+    assert "(a decimal literal, `sqrt`)" in c["flags"][0]["text"]
+
+
+def test_only_a_gp_program_is_read_for_real_arithmetic(folder):
+    """`pari.real_arithmetic` reads GP. A Python program is the model's, and carries its own flag."""
+    (folder / "program.py").write_text("import math\ndef a(n): return round(math.pi * n + 0.5)\n")
+    c = card(folder, attempt__strategy="python:test")
+    assert c["blocked"] == [] and kinds(c) == []
+
+
+def test_review_ones_own_program_is_exact(folder):
+    from oeisbot.strategies import pari
+    assert pari.real_arithmetic(PROGRAM) == [] and card(folder)["blocked"] == []
+
+
+def test_a_run_that_ended_on_an_error_is_flagged(folder):
+    c = card(folder, attempt__failure_mode="ended_in_error",
+             attempt__detail="program stopped on an error after verification: *** binomial: the PARI stack overflows !")
+    assert kinds(c) == ["ended_in_error"] and c["blocked"] == []
+    assert c["stopped"] == {"mode": "ended_in_error",
+                            "detail": "program stopped on an error after verification: "
+                                      "*** binomial: the PARI stack overflows !"}
+    assert "PARI stack" not in c["flags"][0]["text"]         # the program's words stay in `stopped`
+    assert kinds(card(folder, attempt__failure_mode="finished")) == []
+
+
+def test_a_run_we_stopped_after_the_program_had_failed_is_flagged_too(folder):
+    """The stop keeps its own name there; `verify` appends fixed words to the detail, and the card reads
+    them. The two modules spell the words separately (this one imports nothing that runs a program)."""
+    from oeisbot import verify
+    assert submission.ALREADY_FAILED_NOTE == verify.ALREADY_FAILED_NOTE
+    c = card(folder, attempt__failure_mode="max_new_terms",
+             attempt__detail="reached 200 new terms" + verify.ALREADY_FAILED_NOTE)
+    assert kinds(c) == ["ended_in_error"] and c["blocked"] == []
+    assert kinds(card(folder, attempt__failure_mode="max_new_terms", attempt__detail="reached 200 new terms")) == []
+    assert kinds(card(folder, attempt__detail=None)) == []

@@ -384,6 +384,8 @@ def test_a_bound_or_assumption_still_builds():
     # the row item 47 added: "no usable function" would be false -- this defines a perfectly good a(n)
     ("a(n) = prime(n) \\\\ conjectured to be exact", "author calls it conjectural (refused)"),
     ("a(n, k) = prime(n)", "no usable function (unsupported)"),
+    # item 59's row: refused for its arithmetic, and it too defines a perfectly good a(n)
+    ("a(n) = round(Pi*n^2)", "rounds a real-number result (refused)"),
 ])
 def test_stats_form_buckets(program, bucket):
     """`oeisbot stats --forms` has mis-filed a bucket twice -- item 33's critic and item 47's auditor --
@@ -479,3 +481,188 @@ def test_gp_syntax_error_is_a_crash_not_a_hang():
         return
     r = run_attempt(cs[0].program, known(e), FAST)
     assert not r.verified and r.stop in (Stop.CRASH, Stop.INCOMPLETE)
+
+
+# ---- item 59: a program that makes integers from real-number arithmetic is refused ------------------------
+
+# the program of A331877 as the entry gives it: attempt #741 reproduced 15 of 15 known terms with it and
+# then emitted a wrong a(37)
+A331877 = 'C=3.31977317747142166532355685764988796646855; for(n=1,15,print1(round(C*intnum(x=2,10^n,1/log(x))),", "))'
+D, F, P = pari.DECIMAL_LITERAL, pari.FRACTIONAL_EXPONENT, pari.PRECISION_SETTING
+DIV = pari.INTEGER_DIVISION
+
+
+@pytest.mark.parametrize("program, reals, how", [
+    (A331877, [D, "intnum", "log"], "round"),
+    ("a(n) = round(Pi*n^2)", ["Pi"], "round"),
+    ("a(n) = floor(sqrt(n))", ["sqrt"], "floor"),
+    ("a(n) = ceil(n*1.)", [D], "ceil"),
+    ("a(n) = truncate(n+.5)", [D], "truncate"),
+    ("a(n) = floor(Catalan*n)", ["Catalan"], "floor"),
+    ("a(n) = floor(exp(Euler)*n*log(log(n)))", ["Euler", "exp", "log"], "floor"),
+    # the two need not meet in one expression: deciding that would be inferring what the text does not say
+    ("f(n) = sqrt(n) > 2; a(n) = floor(n/2) + f(n)", ["sqrt"], "floor"),
+    # integer division is the same floor in another spelling (A050808 beside A059303; A047658)
+    ("is(n)=ispseudoprime(exp(n)\\1)", ["exp"], DIV),
+    ("is(n)=isprime((Pi-3)*10^n\\1)", ["Pi"], DIV),
+    ("a(n) = sqrt(n) \\/ 1", ["sqrt"], DIV),
+    ("a(n) = log(n)\\log(2)", ["log"], DIV),
+    # ... and under the same rule an exact division beside a real is refused with it (the measured price)
+    ("a(n) = if(sqrt(n) > 2, n\\2, 0)", ["sqrt"], DIV),
+    # whichever comes first in the text is the one named
+    ("a(n) = floor(Pi*n) \\ 2", ["Pi"], "floor"),
+    ("a(n) = (n \\ 2) + floor(Pi*n)", ["Pi"], DIV),
+    # a root written as a power (A269023, A376012)
+    ("a269020(n) = ceil(n^(1+1/n))", [F], "ceil"),
+    ("a(n) = floor(1/((n/2)^(1/n)-1))", [F], "floor"),
+    ("a(n) = floor(n^ ( 1 / 2))", [F], "floor"),
+    # integers read off a real's continued fraction or its best approximation (A007541, A108147)
+    ("a(n) = contfrac(Pi-2)[n]", ["Pi"], "contfrac"),
+    ("a(n) = numerator(bestappr(Pi^2+exp(1)^2, 10^n))", ["Pi", "exp"], "bestappr"),
+    # a program that sets a real precision computes with reals, whatever else it calls
+    ("default(realprecision, 100); a(n) = floor(ellperiod(n))", [P], "floor"),
+    ("\\p 200\na(n) = round(myconst*n)", [P], "round"),
+    ("a(n) = localprec(n+10); floor(f(n))", [P], "floor"),
+    # functions the review added, each with live uses in the corpus
+    ("a(n) = contfrac(prodeulerrat(1-1/p^2))[n]", ["prodeulerrat"], "contfrac"),
+    ("a(n) = floor(sumeulerrat(1/p^2, n))", ["sumeulerrat"], "floor"),
+    ("a(n) = ellanalyticrank(ellinit([0, n]))[1] \\ 1", ["ellanalyticrank"], DIV),
+    # exponent forms that carry a point or a negative exponent are reals in arithmetic
+    ("a(n) = floor(n*1.5e3)", [D], "floor"),
+    ("a(n) = round(n*1e-3)", [D], "round"),
+    ("a(n) = ceil(n*1.e3)", [D], "ceil"),
+])
+def test_programs_that_make_integers_from_real_arithmetic(program, reals, how):
+    assert pari.real_arithmetic(program) == reals
+    assert pari.rounds_a_real(program) == (how, reals)
+
+
+@pytest.mark.parametrize("program, reals", [
+    # real arithmetic with nothing made into an integer: runs, and the result carries a warning
+    ("a(n) = if(sqrt(n) > 2.5, 1, 0)", [D, "sqrt"]),
+    ("myround(x) = x; a(n) = myround(sqrt(n))", ["sqrt"]),
+    ("a(n) = #lfunzeros(lzeta, 10^n)", ["lfunzeros"]),
+    ("a(n) = primepi(prime(n)^(1+1/n))", [F]),
+    # exact
+    ("a(n) = floor(n/2)", []),
+    ("a(n) = n\\2 + n\\/3", []),
+    ("a(n) = contfrac(n/7)[1]", []),
+    ("a(n) = sqrtint(n) + logint(n, 2) + sqrtnint(n, 3)", []),
+    ("a(n) = znlog(n, Mod(2, 101))", []),
+    ("a(n) = vecsum([1..n])", []),
+    ("a(n) = vecsum([1..5]) + #[n..9]", []),                      # the dots of a range beside digits
+    ("a(n) = my(f = ffgen(2^n)); #f.pol", []),
+    ("Catalan(n) = binomial(2*n, n)/(n+1); a(n) = floor(Catalan(n)/2)", []),
+    ("a(n) = p^(e/2)", []),                                       # `^(a/b)` is exact as often as not: not read
+    ("a(n) = Mod(2, n)^(n\\2)", []),
+    ("a(n) = default(parisize); default(debugmem, 0); n", []),    # not every default is a precision
+    # `1e6` is a real to gp and a loop bound to everyone who writes it: not counted (measured, item 59)
+    ('for(n=1, 1e6, if(isprime(n), print1(n, ", ")))', []),
+    # live code only: a comment or a string is the author talking
+    ("a(n) = n \\\\ round(Pi) would be 3", []),
+    ('a(n) = print("floor(sqrt(2.5))"); n', []),
+    ("a(n) = n /* exp(1.5) \\ 1 */", []),
+    # ... and that holds for the rounding half too: the real is live, the `floor` is prose
+    ("a(n) = if(sqrt(n) > 2, 1, 0) \\\\ floor(it) would be wrong", ["sqrt"]),
+    ('a(n) = if(sqrt(n) > 2, 1, 0); print("round(")', ["sqrt"]),
+])
+def test_programs_that_do_not(program, reals):
+    assert pari.real_arithmetic(program) == reals
+    assert pari.rounds_a_real(program) is None
+
+
+@pytest.mark.parametrize("text, divides", [
+    ("n\\2", True), ("n \\ 2", True), ("n\\/2", True), ("f(n)\\1", True), ("v[1]\\k", True),
+    ("\\p 50", False), ("  \\ps 20", False), ("\\\\ a comment", False), ("x = 1 + \\\n  2", False),
+    ("x = 1 + \\  \n  2", False), ("x = 7 \\", False), ("x = 7 \\ ", False),      # nothing after it on its line
+    ("a(n) = n; \\\\ n\\2 in a comment", False), ('print("n\\2")', False),
+])
+def test_what_is_read_as_integer_division(text, divides):
+    """An operator has something before it on its line and something after: a `\\p` directive starts its
+    line, a trailing backslash continues one, and `\\\\` is a comment."""
+    assert (pari.rounds_a_real("sqrt(2);\n" + text) is not None) is divides
+
+
+def test_the_lists_are_these_and_no_others():
+    """A name dropped from a list is a refusal lost without a sound, and one added is a claim about gp
+    that needs its count (the comment above the lists says where the counts are). Both tuples, literally."""
+    assert pari._REAL_FUNCTIONS == (
+        "intnum", "intnumromb", "sumnum", "suminf", "prodinf", "prodeuler", "sumalt", "sumpos",
+        "solve", "zeta", "log", "exp", "sqrt", "sqrtn", "gamma", "lngamma", "psi",
+        "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+        "besselj", "besselk", "eint1", "lambertw", "agm", "polroots", "polrootsreal",
+        "erfc", "dilog", "polylog", "lfun", "ellanalyticrank", "prodeulerrat", "sumeulerrat", "lfunzeros")
+    assert pari._REAL_CONSTANTS == ("Pi", "Euler", "Catalan")
+    assert pari._ROUNDING_FUNCTIONS == ("round", "floor", "ceil", "truncate", "contfrac", "bestappr")
+    assert pari.REAL_PHRASES == ("a decimal literal", "a fractional exponent", "a precision setting")
+    # every listed name is read as a call, and decides a refusal
+    for name in pari._REAL_FUNCTIONS:
+        assert pari.rounds_a_real(f"a(n) = floor({name}(n))") == ("floor", [name]), name
+        assert pari.real_arithmetic(f"a(n) = my{name}(n) + {name}x(n) + {name}") == [], name
+    for name in pari._REAL_CONSTANTS:
+        assert pari.rounds_a_real(f"a(n) = round(n*{name})") == ("round", [name]), name
+    for name in pari._ROUNDING_FUNCTIONS:
+        assert pari.rounds_a_real(f"a(n) = {name}(Pi*n)") == (name, ["Pi"]), name
+        assert pari.rounds_a_real(f"a(n) = my{name}(Pi*n)") is None, name
+
+
+def test_a_program_that_rounds_a_real_is_refused_in_every_form():
+    """Reproducing the known terms cannot show a rounding came out right for the new ones, so the gate
+    learns nothing: the print loop is refused, and so are the def form and the loop of one block
+    together, because they share the arithmetic."""
+    c, r = cands(A331877)
+    assert c == [] and pari.rejected_as_real_rounding(r) and not pari.rejected_as_conjectural(r)
+    assert r[0].reason == ("makes integers in a program that computes with real numbers (it uses `round`, and "
+                           "computes with a decimal literal, `intnum` and `log`): its integers depend on the "
+                           "working precision, which reproducing the known terms cannot check")
+    c, r = cands('a(n) = floor(sqrt(n))\nfor(n=1, 100, print1(a(n), ", "))')
+    assert c == [] and len(r) == 1
+    assert r[0].reason.startswith(pari.REAL_ROUNDING_REASON + " (it uses `floor`, and computes with `sqrt`): ")
+    c, r = cands("is(n)=ispseudoprime(exp(n)\\1)")
+    assert c == [] and "(it uses integer division, and computes with `exp`)" in r[0].reason
+
+
+def test_the_refusal_names_fixed_words_and_never_the_programs_own_text():
+    """The reason reaches `say()` and a skip's detail, like the conjectural one: nothing the program wrote
+    rides along. Every word is a listed name or a constant phrase."""
+    _, r = cands("a(n) = round(n * 3.14159265358979 + 86)")
+    assert "3.14" not in r[0].reason and "86" not in r[0].reason and "a decimal literal" in r[0].reason
+    names = pari._REAL_FUNCTIONS + pari._REAL_CONSTANTS + pari._ROUNDING_FUNCTIONS
+    assert all(name.isidentifier() for name in names)
+    assert [n for n in names if any(ch.isdigit() for ch in n)] == ["eint1"]      # the one digit, and it is ours
+    words = pari.real_rounding_words(("floor", ["Pi", pari.DECIMAL_LITERAL, "sqrt"]))
+    assert words == "`floor`, and computes with `Pi`, a decimal literal and `sqrt`"
+    assert pari.real_rounding_words((pari.INTEGER_DIVISION, ["exp"])) == "integer division, and computes with `exp`"
+
+
+def test_exact_programs_and_real_ones_that_round_nothing_still_run():
+    assert [x.form for x in cands("a(n) = sqrtint(n)")[0]] == ["a(n)"]
+    c, r = cands("a(n) = if(sqrt(n) > 2.5, 1, 0)")
+    assert [x.form for x in c] == ["a(n)"] and not pari.rejected_as_real_rounding(r)
+
+
+def test_a_clean_part_beside_a_refused_one_is_still_built():
+    """Per part, like the conjectural refusal: a second block that is exact keeps the entry runnable."""
+    c, r = cands("a(n) = round(Pi*n^2)", "a(n) = prime(n)")
+    assert [x.form for x in c] == ["a(n)"] and "prime(n)" in c[0].program.source
+
+
+def test_a_part_that_is_both_is_filed_under_its_authors_own_word():
+    from oeisbot.cli import form_bucket
+    c, r = cands("a(n) = round(Pi*n^2) \\\\ conjectured")
+    assert c == [] and pari.rejected_as_conjectural(r) and not pari.rejected_as_real_rounding(r)
+    assert form_bucket(c, r) == "author calls it conjectural (refused)"
+
+
+def test_the_drivers_themselves_never_look_like_real_arithmetic():
+    """`submission` reads the executed file too, driver included: a marker in a driver would block every
+    card. The drivers do divide nothing and set no precision."""
+    drivers = [pari.A_DRIVER.format(first=1, fn="a"),
+               pari.PREDICATE_DRIVER.format(first=1, start=1, fn="isok", block0=pari.HEARTBEAT_BLOCK0,
+                                            block_max=pari.HEARTBEAT_BLOCK_MAX, target_ms=pari.HEARTBEAT_TARGET_MS),
+               pari._EMIT.format(name="oeisbot_i", first=1, work=0)]
+    for d in drivers:
+        assert pari.real_arithmetic(d) == []
+        assert pari.rounds_a_real("x = sqrt(2);\n" + d) is None          # nothing in a driver makes an integer
+    c, _ = cands('for(n=1, 10^4, if(isprime(n), print1(n, ", ")))')
+    assert pari.real_arithmetic(c[0].program.executed) == []
