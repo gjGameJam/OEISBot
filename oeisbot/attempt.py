@@ -204,10 +204,28 @@ def _resolve(conn: sqlite3.Connection, result: AttemptResult, attempt_id: int, e
     if not still_new:
         db.set_recheck_result(conn, attempt_id, note, outcome="superseded")
         return None
+    new = result.new_terms
+    # A sequence that already has an open review: only a follow-up run gets here (`attempt_sequence`
+    # skips every other attempt of it), or a win left pending from one. Its result replaces the
+    # review's only when it reaches further, agrees with it, and nobody has started on the review
+    held = db.open_review(conn, result.known.a_number)
+    remark = None
+    if held is not None:
+        why_not, remark = _keeps_its_result(held, result)
+        if why_not is not None:
+            db.set_recheck_result(conn, attempt_id, f"{note}; {why_not}", outcome="superseded")
+            say(why_not)
+            return None
     folder = artifact.write(result, attempt_id, entry_name, budgets, note)
     rel = str(folder.relative_to(config.ROOT)) if folder.is_relative_to(config.ROOT) else str(folder)
-    new = result.new_terms
-    if db.record_win(conn, attempt_id, result.known.a_number, rel, new[0].n, new[-1].n, note) is None:
+    if held is not None:
+        if db.replace_review_result(conn, held["id"], attempt_id, rel, new[0].n, new[-1].n, note, remark):
+            say(f"review #{held['id']} now holds this longer result, a({new[0].n})..a({new[-1].n}); it held "
+                f"a({held['first_new_index']})..a({held['last_new_index']}) from attempt #{held['attempt_id']}"
+                + (f"; {remark}" if remark else ""))
+        else:
+            say(f"review #{held['id']} was changed while this ran and keeps its result; this run's folder is {rel}")
+    elif db.record_win(conn, attempt_id, result.known.a_number, rel, new[0].n, new[-1].n, note) is None:
         prior = db.rejected_review(conn, result.known.a_number)
         say(f"review refused: {result.known.a_number} already has a rejected review (#{prior['id']}); the terms "
             f"and the artifact are kept on attempt #{attempt_id}, but nothing was added to the inbox")
@@ -216,6 +234,40 @@ def _resolve(conn: sqlite3.Connection, result: AttemptResult, attempt_id: int, e
     except OSError:
         pass    # a stray marker in a recorded folder is harmless: only pending attempts' folders are rewritten
     return rel
+
+
+DISAGREES = "DISAGREES"         # the first word of the alarm below; `Daemon.followup` looks for it
+
+
+def _keeps_its_result(held: sqlite3.Row, result: AttemptResult) -> tuple[str | None, str | None]:
+    """(why the open review `held` keeps the result it has against this run's, a remark for the review's
+    note). The first is None when this run's result replaces it (2026-12-08). It keeps it when someone
+    has started on it, when this run reaches no further, and when the two disagree on any term both
+    hold, which is said as the alarm it is: one of two verified runs is wrong, and neither result is to
+    be trusted until a person has found out which. A review whose own artifact cannot be read has
+    nothing to compare with and is replaced, and the remark then says the comparison was not made and
+    why, so that a replacement without it is never a silent one."""
+    from . import livecheck                      # here, not at import: only this reads a review's artifact
+
+    new = result.new_terms
+    rid = held["id"]
+    if held["status"] != "new":
+        return f"review #{rid} is `{held['status']}` and keeps its result", None
+    last = held["last_new_index"]
+    if not isinstance(last, int) or isinstance(last, bool) or new[-1].n <= last:
+        return (f"review #{rid} already holds a({held['first_new_index']})..a({last}) and this run reached "
+                f"a({new[-1].n}): nothing to add"), None
+    try:
+        theirs = livecheck.artifact_terms(held)
+    except livecheck.Unreadable as e:
+        return None, f"NOT compared with the result it replaced ({e})"
+    ours = {**result.known.values, **{t.n: t.value for t in new}}
+    for n in sorted(theirs):
+        if n in ours and str(ours[n]) != str(theirs[n]):
+            return (f"{DISAGREES} with review #{rid} at a({n}): two verified runs give different values, so "
+                    "neither result is to be trusted until a person has found out which is wrong; the review "
+                    "keeps its result"), None
+    return None, None
 
 
 def _note_failure(conn: sqlite3.Connection, attempt_id: int, row: sqlite3.Row, note: str,
@@ -351,10 +403,11 @@ def release_pending(conn: sqlite3.Connection, attempt_id: int, log: Callable[[st
 class _Attempter:
     def __init__(self, conn: sqlite3.Connection, entry: Entry, known: KnownTerms, budgets: Budgets,
                  session_id: int | None, rep: SequenceReport, say: Callable[[str], None], do_recheck: bool,
-                 should_stop: Callable[[], bool] | None = None):
+                 should_stop: Callable[[], bool] | None = None, followup: int | None = None):
         self.conn, self.entry, self.known, self.budgets = conn, entry, known, budgets
         self.session_id, self.rep, self.say, self.do_recheck = session_id, rep, say, do_recheck
         self.should_stop = should_stop
+        self.followup = followup            # the review this attempt is the longer run of, or None
         # a run found new terms (whatever its re-check then says): stop trying anything else
         self.found_new = False
         # the latest run that reproduced every known term but found no new one: other PARI programs are
@@ -412,6 +465,8 @@ class _Attempter:
                  # the measured runtime, not on this. It is here so a row says what it was run under --
                  # sessions 7 to 12 ran at budgets no row and no session note recorded in full
                  "verify_wall_s": self.budgets.verify_wall_s}
+        if self.followup is not None:
+            extra["followup_of"] = self.followup
         if result.stop is Stop.INFEASIBLE:
             # which budget the verdict was reached on, so db.is_dead_end asks about that one (item 51)
             extra["infeasible_on"] = "+".join(result.infeasible_on) or "unknown"
@@ -544,8 +599,15 @@ def attempt_sequence(conn: sqlite3.Connection, a_number: str, budgets: Budgets =
                      session_id: int | None = None, log: Callable[[str], None] = print,
                      max_programs: int = MAX_PROGRAMS_PER_SEQUENCE, do_recheck: bool = True,
                      model: ModelClient | None = None,
-                     should_stop: Callable[[], bool] | None = None) -> SequenceReport:
-    """`should_stop`, when given, is asked on every tick of every run, before each program, before the
+                     should_stop: Callable[[], bool] | None = None,
+                     followup: int | None = None) -> SequenceReport:
+    """`followup`, when given, is the id of this sequence's open review, and the attempt is the one
+    longer run a result may get (2026-12-08; `db.followup_reviews` says which, the daemon runs one a
+    night). It passes the open-review gate only for that review and only while it is `new`; every run
+    row it writes carries `extra.followup_of`; and what it finds replaces the review's result or is
+    recorded `superseded` (`_resolve`). Everything else is an attempt like any other.
+
+    `should_stop`, when given, is asked on every tick of every run, before each program, before the
     model stage, and inside it before each model call and each run: True ends the run in hand as `interrupted`
     (verify.Stop.INTERRUPTED, which retires nothing) and starts no further program. New terms found
     before the stop still go through the re-check and the review, as any others do, so a stop can take
@@ -572,7 +634,8 @@ def attempt_sequence(conn: sqlite3.Connection, a_number: str, budgets: Budgets =
         return skip("not_in_oeisdata")
     if "more" not in entry.keywords:
         return skip("no_more_keyword")
-    if (review := db.open_review(conn, a_number)) is not None:
+    if (review := db.open_review(conn, a_number)) is not None and not (
+            followup is not None and review["id"] == followup and review["status"] == "new"):
         return skip("open_review", f"review #{review['id']} is {review['status']}")
     if (pending := db.pending_recheck(conn, a_number)) is not None:
         return skip("recheck_pending", f"attempt #{pending['id']} found new terms and waits for `oeisbot recheck`")
@@ -594,19 +657,27 @@ def attempt_sequence(conn: sqlite3.Connection, a_number: str, budgets: Budgets =
         return skip("inconsistent_known_terms", str(e))
     say(f"known {known.describe()}{' (' + '; '.join(known.notes) + ')' if known.notes else ''}")
 
-    runner = _Attempter(conn, entry, known, budgets, session_id, rep, say, do_recheck, should_stop)
+    runner = _Attempter(conn, entry, known, budgets, session_id, rep, say, do_recheck, should_stop, followup)
     plan = pari_plan(conn, entry, known, budgets)
     for r in plan.rejected:
         say(f"PARI block {r.block}: {r.reason}")
     for cand, dead in plan.dead_ends:
         why = {"extend_budget": "verified before and found nothing new in no less time",
                "infeasible": "verified before and judged the next term infeasible with no more of the budget it ran out of",
+               db.ENDED_IN_ERROR: "verified before and stopped on an error of its own with no less time or memory",
                }.get(dead["failure_mode"], "failed the same way before")
         say(f"{cand.program.origin} ({cand.form}): {why} (attempt #{dead['id']}: {dead['failure_mode']})")
     for cand, why in plan.out_of_reach:
         say(f"{cand.program.origin} ({cand.form}): not run: {why}")
+    runnable = plan.runnable
+    if followup is not None:
+        # the program that found the review's result goes first: the loop below stops at the first
+        # program that verifies, and another candidate verifying and finding nothing would use up the
+        # one longer run without the winning program having had it
+        won = conn.execute("SELECT program_sha FROM attempts WHERE id = ?", (review["attempt_id"],)).fetchone()
+        runnable = sorted(runnable, key=lambda c: won is None or c.program.sha != won["program_sha"])
     tried = 0
-    for cand in plan.runnable:
+    for cand in runnable:
         if tried >= max_programs or runner.found_new or runner.verified is not None or rep.interrupted:
             break
         if should_stop is not None and should_stop():
@@ -892,8 +963,12 @@ def run_session(conn: sqlite3.Connection, count: int, budgets: Budgets = config.
                 note: str = "", keep: Callable[[select.Candidate], bool] | None = None,
                 before_attempt: Callable[[str], None] | None = None,
                 may_start: Callable[[], bool] | None = None,
-                should_stop: Callable[[], bool] | None = None, snapshot: bool = True) -> int:
+                should_stop: Callable[[], bool] | None = None, snapshot: bool = True,
+                followup: dict[str, int] | None = None) -> int:
     """One session: pick up to `count` sequences and attempt each. Returns the session id.
+
+    `followup` maps an A-number to the id of its open review: that pick is the review's one longer run
+    (`attempt_sequence(followup=...)`). Only with `a_numbers`, since such a sequence is never drawn.
 
     The last six arguments are for a caller that runs sessions unattended (`oeisbot daemon`, item 58).
     Left at their defaults they change nothing but the session note, which now names the budgets:
@@ -973,7 +1048,7 @@ def run_session(conn: sqlite3.Connection, count: int, budgets: Budgets = config.
                 except Exception as e:      # noqa: BLE001 -- see the docstring
                     log(f"session {session_id}: before_attempt failed ({type(e).__name__}: {e}); going on")
             rep = attempt_sequence(conn, a, budgets, session_id=session_id, log=log, model=model,
-                                   should_stop=should_stop)
+                                   should_stop=should_stop, followup=(followup or {}).get(a))
             if rep.interrupted:
                 log(f"session {session_id}: stopped during {a}, with {len(chosen) - done - 1} of "
                     f"{len(chosen)} picks not started")

@@ -190,6 +190,17 @@ EXTEND_DEAD_END_MIN_CPU_SHARE = 0.8
 # out here because this module cannot import verify). Never a dead end, and select.candidates leaves
 # such rows out of the failure penalty: the run says nothing about its program or its sequence.
 INTERRUPTED = "interrupted"
+# The stop of a run whose program ended on an error of its own after verification
+# (verify.Stop.ENDED_IN_ERROR, spelled out here for the same reason). It stays out of
+# DETERMINISTIC_FAILURES: the terms before the error were verified, and an error can be a resource limit.
+# Since 2026-12-08 (the user's decision) a verified one with no new term is a dead end at budgets no
+# larger than its own, time and memory both, as `extend_budget` is for time: a larger budget tries again.
+ENDED_IN_ERROR = "ended_in_error"
+# The stops after which a longer run could find more than a result already holds: the run ran out of
+# time, judged the next term out of reach of the time it had left, or was stopped by its caller. The
+# others cannot gain from time alone (`max_new_terms` is a cap, `finished` and `ended_in_error` are the
+# program's own ending, `over_prediction` would be killed at the same term again).
+FOLLOWUP_STOPS = ("extend_budget", "infeasible", INTERRUPTED)
 
 
 def now() -> str:
@@ -368,7 +379,9 @@ def is_dead_end(conn: sqlite3.Connection, a_number: str, program_sha: str, known
     budget, or used up an extension time at least as large as this one with at least
     EXTEND_DEAD_END_MIN_CPU_SHARE of its wall time on the CPU (memory never ends a run as
     `extend_budget`, so memory is not compared there; attempts recorded before the budgets were stored in
-    `extra` never count for either); or ran at least `verify_wall_s` seconds without reproducing the known
+    `extra` never count for either); or verified, found no new term and ended on an error of its own
+    (`ended_in_error`) under an extension time and an effective memory cap both at least this budget's
+    (2026-12-08: an error may be a resource limit, so a larger budget of either kind runs it again); or ran at least `verify_wall_s` seconds without reproducing the known
     terms (`verify_timeout`, keyed on the measured runtime, so older attempts count too) with at least
     EXTEND_DEAD_END_MIN_CPU_SHARE of **this** verify budget on the CPU. That last condition is item 58's:
     the verify budget is wall time, so a machine that slept or was busy through a verification used to
@@ -402,11 +415,18 @@ def is_dead_end(conn: sqlite3.Connection, a_number: str, program_sha: str, known
                        END)
                OR (verified = 1 AND new_terms = 0 AND failure_mode = 'extend_budget'
                    AND json_extract(extra, '$.extend_wall_s') >= ? AND cpu_s >= ? * runtime_s)
+               OR (verified = 1 AND new_terms = 0 AND failure_mode = ?
+                   AND CASE WHEN json_valid(extra)
+                             AND json_type(extra, '$.extend_wall_s') IN ('integer', 'real')
+                             AND json_type(extra, '$.mem_cap_bytes') IN ('integer', 'real')
+                            THEN json_extract(extra, '$.extend_wall_s') >= ?
+                                 AND json_extract(extra, '$.mem_cap_bytes') >= ? ELSE 0 END)
                OR (failure_mode = 'verify_timeout' AND runtime_s >= ? AND cpu_s >= ?))
         ORDER BY id DESC LIMIT 1""", (a_number, program_sha, known_terms, *DETERMINISTIC_FAILURES,
                                       budgets.extend_wall_s, budgets.mem_bytes,
                                       budgets.extend_wall_s, budgets.mem_bytes,
                                       budgets.extend_wall_s, EXTEND_DEAD_END_MIN_CPU_SHARE,
+                                      ENDED_IN_ERROR, budgets.extend_wall_s, budgets.mem_bytes,
                                       budgets.verify_wall_s,
                                       EXTEND_DEAD_END_MIN_CPU_SHARE * budgets.verify_wall_s)).fetchone()
 
@@ -468,6 +488,104 @@ def open_review(conn: sqlite3.Connection, a_number: str) -> sqlite3.Row | None:
     return conn.execute(f"""
         SELECT * FROM reviews WHERE a_number = ? AND status IN ({','.join('?' * len(OPEN_REVIEW_STATUSES))})
         ORDER BY id DESC LIMIT 1""", (a_number, *OPEN_REVIEW_STATUSES)).fetchone()
+
+
+_EXTEND_OF = "(CASE WHEN json_valid({a}.extra) THEN json_extract({a}.extra, '$.extend_wall_s') END)"
+# skips that say nothing about whether a longer run was tried: the network, the daemon's own fault, and
+# the two gates a follow-up passes or waits behind
+_FOLLOWUP_NEUTRAL_SKIPS = ("bfile_error", "daemon_error", "open_review", "recheck_pending")
+# run rows that say nothing either: the caller stopped the run, or the machine did (the daemon's
+# MACHINE_FAILURES, spelled here because this module cannot import it; a test holds the two together)
+_FOLLOWUP_NEUTRAL_STOPS = (INTERRUPTED, "launch_error", "disk_cap", "harness_error")
+
+
+def followup_reviews(conn: sqlite3.Connection, extend_wall_s: float) -> list[sqlite3.Row]:
+    """The reviews whose sequence is worth one longer run (2026-12-08, the user's decision: "if a term
+    is found for a sequence, it should still search that sequence for more terms if they exist"), oldest
+    first. Each row is the review's, with `prior_extend_s` beside it. A review is listed when all hold:
+
+    * it is `new`: nobody has started on it, so its result may still be replaced;
+    * its run stopped for lack of time (`FOLLOWUP_STOPS`; an `infeasible` verdict reached on memory
+      alone is not one) under an extension shorter than `extend_wall_s`, as the row itself records;
+    * the entry is still in the pool's table as `more`, and the stored live check, where there is one,
+      has not seen any of its terms on oeis.org (the result is then no longer the base to build on);
+    * no win of this sequence is waiting for its re-check;
+    * and no later row of the sequence already tried it: a run at an extension of at least
+      `extend_wall_s` that neither its caller nor the machine stopped (`_FOLLOWUP_NEUTRAL_STOPS`), or a
+      skip that says the sequence had nothing to run.
+
+    So each result gets one longer run per budget, and one that was cut short or lost to the machine is
+    tried again. Among those listed, the one with the fewest neutral skips since its result comes
+    first, then the oldest: a review whose attempt fails before it starts every night (the network, a
+    fault of the daemon's own) must not keep every other one waiting. `neutral_skips` is that count.
+    Reads only."""
+    live = ("AND (r.live_state IS NULL OR r.live_state = 'still_new')" if reviews_migrated(conn) else "")
+    stops = ",".join("?" * len(FOLLOWUP_STOPS))
+    neutral = ",".join("?" * len(_FOLLOWUP_NEUTRAL_SKIPS))
+    unstopped = ",".join("?" * len(_FOLLOWUP_NEUTRAL_STOPS))
+    return conn.execute(f"""
+        SELECT r.*, {_EXTEND_OF.format(a='a')} AS prior_extend_s,
+               (SELECT COUNT(*) FROM attempts k WHERE k.a_number = r.a_number AND k.id > r.attempt_id
+                  AND k.outcome = 'skipped' AND COALESCE(k.failure_mode, '') IN ({neutral})) AS neutral_skips
+        FROM reviews r JOIN attempts a ON a.id = r.attempt_id JOIN sequences s ON s.a_number = r.a_number
+        WHERE r.status = 'new' AND s.in_more = 1 {live}
+          AND a.failure_mode IN ({stops})
+          AND NOT (a.failure_mode = 'infeasible'
+                   AND COALESCE(CASE WHEN json_valid(a.extra) THEN json_extract(a.extra, '$.infeasible_on') END, 'time')
+                       = 'memory')
+          AND {_EXTEND_OF.format(a='a')} < ?
+          AND NOT EXISTS (SELECT 1 FROM attempts p WHERE p.a_number = r.a_number AND p.outcome = 'recheck_pending')
+          AND NOT EXISTS (
+              SELECT 1 FROM attempts t WHERE t.a_number = r.a_number AND t.id > r.attempt_id
+                AND ((t.outcome = 'skipped' AND COALESCE(t.failure_mode, '') NOT IN ({neutral}))
+                     OR (t.outcome != 'skipped' AND COALESCE(t.failure_mode, '') NOT IN ({unstopped})
+                         AND {_EXTEND_OF.format(a='t')} >= ?)))
+        ORDER BY neutral_skips, r.id""",
+        (*_FOLLOWUP_NEUTRAL_SKIPS, *FOLLOWUP_STOPS, extend_wall_s, *_FOLLOWUP_NEUTRAL_SKIPS,
+         *_FOLLOWUP_NEUTRAL_STOPS, extend_wall_s)).fetchall()
+
+
+def replace_review_result(conn: sqlite3.Connection, review_id: int, attempt_id: int, artifact_path: str,
+                          first_new_index: int, last_new_index: int, recheck_note: str,
+                          remark: str | None = None) -> bool:
+    """A longer run found more than review `review_id` holds: mark attempt `attempt_id` `extended` with
+    its artifact and point the review at it, in one transaction. True when the review was replaced.
+
+    The review must still be `new` and its last new index below `last_new_index`, read inside the
+    transaction (`review set` takes no lock, so a person can move it at any moment). Otherwise nothing
+    about the review changes, the attempt is recorded `superseded` with the reason, and False is
+    returned: a result somebody has started on is theirs.
+
+    On a replacement the review keeps its id, status and creation time; its note gains one line naming
+    the run and the range it held before, and `remark` after it when given (the caller's word that the
+    two results could not be compared); the three live columns are emptied, because the stored
+    answer was about the old range (the one other writer of them is `set_review_live`); and the old
+    attempt becomes `superseded` with `extra.superseded_by`, so that one sequence is one win and its
+    new terms are counted once (`dashboard.app.WIN`). Its artifact folder stays on disk."""
+    with _immediately(conn):
+        row = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        if row is None or row["status"] != "new" or not (
+                isinstance(row["last_new_index"], int) and row["last_new_index"] < last_new_index):
+            why = ("no such review" if row is None else f"review #{review_id} is `{row['status']}`"
+                   if row["status"] != "new" else f"review #{review_id} already reaches a({row['last_new_index']})")
+            conn.execute(_SET_RECHECK, ("superseded", artifact_path, f"{recheck_note}; not put on a review: {why}",
+                                        attempt_id))
+            return False
+        conn.execute(_SET_RECHECK, ("extended", artifact_path, recheck_note, attempt_id))
+        line = (f"replaced by a longer run (attempt #{attempt_id}, a({first_new_index})..a({last_new_index})); "
+                f"it held attempt #{row['attempt_id']}, a({row['first_new_index']})..a({row['last_new_index']})"
+                + (f"; {remark}" if remark else ""))
+        note = f"{row['note']}\n{line}" if row["note"] else line
+        emptied = ", live_checked_at = NULL, live_state = NULL, live_last_index = NULL" if reviews_migrated(conn) else ""
+        conn.execute(f"""UPDATE reviews SET attempt_id = ?, artifact_path = ?, first_new_index = ?, last_new_index = ?,
+                                note = ?, updated_at = ?{emptied} WHERE id = ?""",
+                     (attempt_id, artifact_path, first_new_index, last_new_index, note, now(), review_id))
+        conn.execute("""UPDATE attempts SET outcome = 'superseded',
+                               extra = CASE WHEN json_valid(COALESCE(extra, '{}')) AND json_type(COALESCE(extra, '{}')) = 'object'
+                                            THEN json_set(COALESCE(extra, '{}'), '$.superseded_by', ?1)
+                                            ELSE json_object('superseded_by', ?1, 'extra_was', extra) END
+                        WHERE id = ?2 AND outcome = 'extended'""", (attempt_id, row["attempt_id"]))
+        return True
 
 
 class MoveRefused(ValueError):

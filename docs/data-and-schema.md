@@ -352,7 +352,28 @@ FROM reviews` searched for under `oeisbot/` and `scripts/` on 2026-11-25: six st
   one-submitted check (`tests/test_reviews_partB.py`,
   `test_two_writers_cannot_both_mark_one_sequence_submitted`); called inside a caller's open
   transaction it uses a savepoint instead, so a refusal undoes only itself.
-- `set_review_live(conn, id, state, last_index)` is **the one writer of the three live columns**. It
+- `replace_review_result(conn, review_id, attempt_id, artifact_path, first, last, note, remark=None)`
+  (history item 60, 2026-12-08; `remark` is appended to the review's note line, and is how
+  `attempt._resolve` records that the old result could not be read for comparison) points a `new` review at a longer run of the same sequence, in one transaction: the
+  attempt becomes `extended` with its artifact; the review's `attempt_id`, `artifact_path`, two indices
+  and `updated_at` change, its note gains a line naming the run and the range it held, and its three
+  live columns are emptied (the stored answer was about the old range); the old attempt becomes
+  `superseded` with `extra.superseded_by`, so one sequence stays one win. It reads the review inside
+  the transaction and returns False, changing no review and recording the attempt `superseded` with
+  the reason, when the review is no longer `new`, does not exist, or already reaches as far.
+  `followup_reviews(conn, extend_wall_s)` is the read that says which reviews may get such a run;
+  each row is the review's columns plus `prior_extend_s` (the extension its result was found under,
+  from the attempt's `extra.extend_wall_s`) and `neutral_skips` (skips of the sequence since that
+  attempt for `bfile_error`, `daemon_error`, `open_review` or `recheck_pending`), ordered by
+  `neutral_skips` then id. It reads `attempts.extra` only through `json_valid`
+  ([daemon](daemon.md#one-longer-run-a-night-for-a-result-history-item-60-2026-12-08)). Run rows of
+  such an attempt carry `extra.followup_of`, the review's id. Three keys of `attempts.extra` are new
+  with the item: `followup_of` (on run rows of a follow-up), `superseded_by` (on a replaced attempt:
+  the id of the attempt that replaced it) and, on a `superseded` attempt, a `recheck` text that ends
+  with why it was not put on a review. `superseded` was already an outcome; the item adds no column,
+  no table, no status and no migration.
+- `set_review_live(conn, id, state, last_index)` is **the one writer that fills the three live columns**
+  (`replace_review_result` only empties them). It
   writes `live_checked_at` (now), `live_state` and `live_last_index` and nothing else: the status and
   `updated_at` do not move. It refuses a state that is not one of the four, an index that is not a
   whole number, `live` without an index (`ValueError`), an unmigrated database (`NotMigrated`) and a

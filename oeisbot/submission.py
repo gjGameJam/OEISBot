@@ -358,6 +358,25 @@ def _program(folder: Path | None, strategy: object, blocked: list[str]) -> tuple
     return {"file": name, "language": language, "text": text}, executed
 
 
+def inbox_warnings(attempt: Mapping, folder: Path | None) -> dict:
+    """The card's two item-59 warnings as two facts, for the Review inbox (2026-12-08, the user's
+    decision: a result is not to be read there without them). `ended_in_error`: the run's program
+    stopped on an error of its own after its last term, by the same test `_flags` makes.
+    `real_arithmetic`: the fixed markers `pari.real_arithmetic` finds in a gp program (never the
+    program's own text), empty for any other program or one that cannot be read. `rounds_real`: the
+    program also makes an integer from a real, which is what blocks its card. Reads the folder; makes no
+    request and never raises for a row or a folder of the wrong shape."""
+    ended = (attempt.get("failure_mode") == "ended_in_error"
+             or str(attempt.get("detail") or "").endswith(ALREADY_FAILED_NOTE))
+    program, _ = _program(folder, attempt.get("strategy"), [])
+    reals: list[str] = []
+    rounds = False
+    if program is not None and program["language"] == "gp":
+        reals = [_real_marker(m) for m in pari.real_arithmetic(program["text"])]
+        rounds = pari.rounds_a_real(program["text"]) is not None
+    return {"ended_in_error": bool(ended), "real_arithmetic": reals, "rounds_real": rounds}
+
+
 def _mirror_last_index(sequence: Mapping) -> int | None:
     """The last index the local mirror knows for the entry: from DATA, or the b-file if it has one."""
     offset, count, b_last = (_whole(sequence.get(k)) for k in ("offset", "data_terms", "bfile_last_index"))

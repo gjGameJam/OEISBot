@@ -287,6 +287,8 @@ interface ReviewRow {
   status: string; note: string | null; created_at: string; updated_at: string; strategy: string; program_origin: string | null;
   new_terms: number; runtime_s: number | null; known_terms: number; known_source: string; name: string | null; files: string[];
   weak_verification: boolean; rewrites: string[]; below_bound: { bound: string; quote: string; indices: number[] } | null;
+  // the card's two item-59 warnings; absent from a server older than this page
+  ended_in_error?: boolean; real_arithmetic?: string[]; rounds_real?: boolean;
 }
 
 function FileViewer({ reviewId, name }: { reviewId: number; name: string }) {
@@ -336,6 +338,11 @@ export function ReviewsView() {
             {r.weak_verification && <div className="warn">Weak verification: only {r.known_terms} known terms to check against.</div>}
             {r.below_bound && <div className="warn">A term lands below a published bound ({r.below_bound.bound}): a({r.below_bound.indices.join("), a(")}).
               The entry says "{r.below_bound.quote}". Either that search or this program is wrong; resolve which before submitting.</div>}
+            {r.ended_in_error && <div className="warn">The program stopped on an error of its own after its last term. A resource limit
+              leaves the terms before it as they were; any other error is a reason to doubt the last of them. Read why it stopped in the README.</div>}
+            {r.real_arithmetic && r.real_arithmetic.length > 0 && <div className="warn">The program computes with real numbers
+              ({r.real_arithmetic.join(", ")}){r.rounds_real ? " and makes an integer from one: its card is blocked, and its terms are not to be trusted without an exact recomputation." :
+                ": gp works at a fixed precision, and reproducing the known terms does not show a comparison or a bound taken from a real came out right for the new ones."}</div>}
             {r.strategy === "python:model" && <div className="warn">AI-generated program. Do not submit a program you do not fully understand.</div>}
             {/* "the entry's own program" is codegen.ENTRY_PROGRAM_NOTE and "list contract" codegen.MEMBERS_NOTE;
                 keep them in step */}

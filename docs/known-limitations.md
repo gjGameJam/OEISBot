@@ -1682,13 +1682,13 @@ pool key, and the README warnings and the card's block and two flags. References
   How much of the PARI pool's fall from 3,367 to 2,834 since 2026-11-25 is this rule cannot be read
   from the two `queue` lines: the nights' new rows and syncs moved it too, and a refused sequence is
   counted under `no_supported_program` with the rest.
-- **A verified `ended_in_error` run with no new term is cooled and run again, like `finished`. An
-  open question.** It is no dead end (`db.DETERMINISTIC_FAILURES` does not hold it and no clause of
-  `db.is_dead_end` matches), so after the daemon's cooldown the same program runs again and, for an
-  error that is a property of the program (a table read past its end, an `error("too slow")`, a
-  precision that runs out at the same term), ends the same way. Making it a dead end would retire a
-  program for a stack overflow that a larger memory budget might pass; nobody has measured which is
-  commoner. Left as `finished` was; raised by the item's first reviewer and not decided.
+- **A verified `ended_in_error` run with no new term retires its program at its own budgets (decided
+  2026-12-08; until then it was cooled and run again, like `finished`).** `db.is_dead_end` has a clause
+  for it: the same program, the same number of known terms, and a planned budget no larger than the
+  run's in extension time and in effective memory cap. What that leaves: an error that is a property of
+  the program (a table read past its end, an `error("too slow")`) is still run once more at each larger
+  tier, because the rule cannot tell it from a stack overflow that more memory would pass; nobody has
+  measured which is commoner. And a row that does not record both budgets retires nothing.
 - **The precision void renames an `interrupted` run.** `gp_lost_precision` overrides whatever stopped
   the run, the daemon's own stop included, so such a row is `ended_in_error` and is cooled, where an
   `interrupted` row is not. Read from `Harness._result`; no test covers that combination.
@@ -1702,19 +1702,86 @@ pool key, and the README warnings and the card's block and two flags. References
   ([operations](operations.md#a-card-blocked-because-its-program-rounds-a-real)). For a hand-made
   folder whose executed file rounds and whose program file only computes with reals, the block and
   the `real_arithmetic` flag both appear (finding L7, left).
-- **The Review inbox does not repeat the two new warnings.** `/api/reviews` and the inbox were not
-  changed by the item (`oeisbot/dashboard/app.py` is not in its diff): "computes with real numbers"
-  and "stopped on an error" are in the artifact's README and on the "To submit" card only.
-- **The README's "Peak memory" is not the job's peak for a gp run.** It is
-  `AttemptResult.peak_mem_bytes`, which for gp is the largest memory figure the driver reported on a
-  term line (gp commits its whole `parisizemax` at start, so the job's commit peak says nothing about
-  use). Both #741's and #886's READMEs say `8 MiB`, while their `run.json` records a job peak of
-  5,167,632,384 and 5,662,552,064 bytes and #886 died of a stack overflow at a stack of 5,153,960,768
-  bytes (its stderr). A reader of the README alone would not guess the run ended at the memory
-  ceiling. Not changed by the item.
+- **The Review inbox repeats the two new warnings since 2026-12-08** (`submission.inbox_warnings`,
+  `/api/reviews`). It reads the program file of every listed review on each poll of the listing; the
+  inbox's wording is the page's own and shorter than the card's. It was seen once in a browser on 2026-12-08, on the real dashboard and reading only: review #7's row shows the real-arithmetic warning in its rounding form; no stored row is `ended_in_error` with a review, so that warning has been seen in no browser.
+- **The README's "Peak memory" names both figures for a gp run since 2026-12-08, and neither is what
+  the program used.** `artifact.memory_line` writes the driver's stack figure between terms
+  (`AttemptResult.peak_mem_bytes`, `8 MiB` for #741 and #886) and the job's peak
+  (`run.peak_mem_bytes`), which includes the stack gp reserves at start and is therefore an upper
+  bound. What a term needed while it was being computed is still measured by nothing. **Folders
+  written before that day are not rewritten**: #741's and #886's READMEs still say `8 MiB` alone,
+  while their `run.json` records a job peak of 5,167,632,384 and 5,662,552,064 bytes and #886 died of
+  a stack overflow at a stack of 5,153,960,768 bytes (its stderr).
+- **A predicate run can still end without any record of how far it searched; since 2026-12-08 the
+  README says so instead of saying nothing.** The driver reports its position after each block, the
+  first block is 10,000 candidates (`pari.HEARTBEAT_BLOCK0`, also the floor), and a slow predicate
+  (review #12's and #13's irreducibility tests take seconds each) never finishes one in a whole
+  extension, so `extra.scan_reached` is absent and nothing bounds the next term. `artifact.searched_line`
+  now writes a "Searched to" row for every predicate run: the reported frontier, or that none was
+  recorded and no bound can be taken from the run. **The cause is not fixed**: a smaller first block
+  would change every predicate program's `program_sha` (as history item 41 did, un-retiring 45
+  sequences) and the regime below 10,000 has never been timed; do not change the block without that
+  measurement. Folders written before that day have no such row.
 - **The mutation check has one mutant it could not judge on the copy** (the pool key in
   `attempt.py`), and `data/item59/literals.txt` does not hold the `1e6` count the code's comment
   cites it for; both are in [development](development.md#the-mutation-check-of-history-item-59).
+
+## The longer run for a result (history item 60, 2026-12-08)
+
+Built on the day the project was shelved; the daemon's part has run in tests only.
+
+- **Nothing of it has run for real.** `Daemon.followup`, the gate in `attempt_sequence` and the
+  replacement in `_resolve` are driven in memory (`tests/test_followup.py`, no sandbox). No longer run
+  had been started against the real database when this was written, so no review had been replaced
+  and no `followup_of` row existed.
+- **A longer run recomputes what the review already holds.** It starts from oeis.org's known terms,
+  like every attempt (resume was decided against, history item 42), so its first half hour repeats the
+  first run. At the top tier that is 30 minutes of 3 hours.
+- **The winning program goes first, when it is still runnable.** A follow-up sorts the plan so that
+  the program with the review's `program_sha` runs before the entry's other candidates. If the entry's
+  program text changed since (a different sha), or the program is now refused or a dead end, the
+  plan's own order stands, another candidate may verify and find nothing, and that row is the
+  result's one longer run at that budget.
+- **A run cut short at the top tier is not tried again**, although `db.followup_reviews`'s summary
+  says cut-short runs are: a win interrupted during a 3-hour extension was found "with" 10,800 s,
+  which is not shorter than the top tier's, so it is never listed, and neither is a review a
+  follow-up replaced before it was interrupted. There is no budget above the top tier to try it at.
+- **A skip that says the sequence had nothing to run counts at every budget**, not only the one it
+  was made at (`verify_out_of_reach`, `all_programs_dead_ends`, `inconsistent_known_terms`): skip rows
+  carry no budget.
+- **A longer result is dropped when its review moves during the run.** If a person marks the review
+  `reviewing` while the 3 hours run, the result is recorded `superseded` with no folder and its terms
+  are in the run log only. (Caught an instant later, inside `db.replace_review_result`, the folder is
+  kept and named on the superseded row.)
+- **A replaced review's card is blocked until the next live check.** The replacement empties the live
+  columns after the night's check has already run, so the card says "not checked against oeis.org
+  yet" until the next night or a Check now.
+- **A follow-up row that ends `failed` or `verified` adds to the sequence's failure penalty**
+  (`select.candidates`) once its review is closed and the sequence returns to the draw.
+- **One per budget, and there is no budget above the top tier.** After a result has had its 3-hour
+  run it is never run again by the daemon, whatever that run found (a replaced review was found with
+  3 hours, which is not shorter than 3 hours). A person can still run `oeisbot attempt` at any budget,
+  but that command is refused by the open review as before: there is no command-line switch for a
+  follow-up.
+- **A result whose terms oeis.org has caught up with is left alone**, and so is one the live check
+  could not vouch for (`partly_live`, `disagrees`). The review stays `new` on the page's "no longer
+  new" line until a person closes it, and its sequence is out of the draw until then, as before.
+- **A disagreement warns for one night and blocks nothing.** Two verified runs that differ on a
+  shared term leave the review as it was and write `DISAGREES ...` to the session's log, the new
+  attempt's `extra.recheck` and the daemon's heartbeat warnings (shown by `--status` and the
+  dashboard's daemon line until the next night starts). The review's card is not flagged or blocked,
+  the disagreeing run has no folder (its terms are in its run log), and its row counts as the result's
+  one longer run, so nothing raises it again.
+- **`updated_at` moves on a replacement**, though no person decided anything; the page's ticks are
+  cleared because the card's fingerprint changes, and a submission prepared from the old result by
+  hand (`data/submit-2026-12-07/`) no longer matches the review it was prepared for.
+- **The once-a-night rule looks at run rows, not at nights**: no follow-up starts within 12 hours of a
+  row carrying `extra.followup_of`. A window longer than 12 hours (`--window always`) can start two,
+  and so can a second start in a night whose first follow-up ended in a skip (a skip row has no
+  `extra`).
+- **A follow-up that keeps being skipped for the network or a fault of the daemon's** is tried again
+  on a later night, after every review with fewer such skips; nothing gives up on it.
 
 ## Observations from real runs
 

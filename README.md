@@ -37,7 +37,7 @@ uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\oeisbot setup        # sandbox runtimes in tools/, AppContainer grants, database
 .venv\Scripts\oeisbot sync         # clone oeisdata (about 2.3 GB) and build the candidate table
-.venv\Scripts\python -m pytest     # 1561 tests; proves the sandbox works on this machine
+.venv\Scripts\python -m pytest     # 1658 tests; proves the sandbox works on this machine
 .venv\Scripts\oeisbot run -n 5     # pick and attempt 5 sequences that have PARI programs
 .venv\Scripts\oeisbot review list  # anything found
 ```
@@ -64,12 +64,18 @@ until about 02:13 on the night of 2026-11-29, and from 22:49 to the window's end
 
 ## Status
 
-- All eight build steps from the [design spec](docs/design-spec.md) are implemented, and 1561 tests pass.
-  **Read "pass" as "are collected" for now**: 1561 is what `python -m pytest --collect-only` counts on
-  2026-12-01 with history item 59 in the working tree, and a whole run of them has not been seen to
-  pass, because the tests that launch the sandbox fail while the drive has under 8 GiB free, as it did
-  that day. The last whole run that passed was of 1447 tests, on 2026-11-25.
-- Built on 2026-12-01 and uncommitted (history item 59): a run that ends on an error after verifying
+- All eight build steps from the [design spec](docs/design-spec.md) are implemented, and 1658 tests pass.
+  The whole suite passed at that count on 2026-12-08, the day the project was shelved (1561 passed
+  earlier that day, before history item 60 added its tests). The tests that launch the sandbox fail
+  while the drive has under 8 GiB free, as they did from 2026-12-01 until then.
+- **Shelved on 2026-12-08** by the user: nothing is submitted to OEIS, the nightly daemon stays armed, and
+  the "To submit" page stays as the difference between oeis.org and what was found here. Built that
+  day (history item 60): a result whose run stopped for lack of time gets one longer run, one a night,
+  and a longer result replaces the one on its review; a verified run that ends on an error with
+  nothing new retires its program at that budget; the Review inbox repeats the card's two warnings;
+  and a result's README names both memory figures for a gp run and says how far a predicate search
+  went, or that nothing records it ([daemon](docs/daemon.md#one-longer-run-a-night-for-a-result-history-item-60-2026-12-08)).
+- Built on 2026-12-01, committed on 2026-12-08 as `80ab536` (history item 59): a run that ends on an error after verifying
   is recorded as `ended_in_error` and no longer as a clean `finished`; a gp precision error voids the
   run's new terms; and a PARI program that computes with real numbers and rounds the result is refused,
   because reproducing the known terms cannot show that a new term was rounded the right way. One of

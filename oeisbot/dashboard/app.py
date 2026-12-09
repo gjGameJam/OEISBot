@@ -567,7 +567,7 @@ def reviews():
         data = rows(conn.execute(f"""
             SELECT r.id, r.a_number, r.attempt_id, r.artifact_path, r.first_new_index, r.last_new_index, r.status,
                    r.note, r.created_at, r.updated_at, {live}, a.strategy, a.program_origin, a.new_terms, a.runtime_s,
-                   a.known_terms, a.known_source, a.extra, s.name
+                   a.known_terms, a.known_source, a.extra, a.failure_mode, a.detail, s.name
             FROM reviews r JOIN attempts a ON a.id = r.attempt_id LEFT JOIN sequences s ON s.a_number = r.a_number
             ORDER BY CASE r.status WHEN 'new' THEN 0 WHEN 'reviewing' THEN 1 ELSE 2 END, r.id DESC"""))
     finally:
@@ -579,6 +579,10 @@ def reviews():
         r["weak_verification"] = bool(extra.get("weak_verification"))
         r["rewrites"] = extra.get("rewrites") or []
         r["below_bound"] = extra.get("below_published_bound")      # {"bound", "quote", "indices"} or None
+        # the card's two item-59 warnings, repeated in the inbox (2026-12-08). The run's detail is the
+        # program's own stderr and is not sent in the listing: only the fact is
+        r.update(submission.inbox_warnings({"failure_mode": r.pop("failure_mode"), "detail": r.pop("detail"),
+                                            "strategy": r["strategy"]}, folder))
     return {"rows": data, "migrated": live.startswith("r.")}
 
 

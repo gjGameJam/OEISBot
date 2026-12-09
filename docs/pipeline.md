@@ -195,7 +195,7 @@ Checked in order. Each failure records a skip row (`outcome = skipped`) and move
 |---|---|
 | `.seq` file exists in the local mirror | `not_in_oeisdata` |
 | Entry still has keyword `more` in the local mirror | `no_more_keyword` |
-| No open review (new/reviewing/submitted) for this A-number | `open_review` |
+| No open review (new/reviewing/submitted) for this A-number, unless this attempt is that review's follow-up (`followup=` its id, and it is still `new`: history item 60) | `open_review` |
 | No earlier win waiting for its re-check (outcome `recheck_pending`) | `recheck_pending` |
 | B-file lookup did not raise | `bfile_error` |
 | Known terms are consistent | `inconsistent_known_terms` |
@@ -436,6 +436,26 @@ rather than a lost one:
    attempt stays pending.
 6. **Clean up**: the saved file is deleted. Failing to delete it is only logged; nothing reads it once
    the attempt is resolved.
+
+**When the sequence already has an open review (history item 60, 2026-12-08).** That happens for a
+follow-up, the daemon's one longer run for a result (`attempt_sequence(followup=)`;
+[daemon](daemon.md#one-longer-run-a-night-for-a-result-history-item-60-2026-12-08)), and for a pending
+win resolved after a review was opened by another run. `_resolve` asks `db.open_review` before it
+writes anything, and `_keeps_its_result` decides:
+
+| The open review | What happens to this run |
+|---|---|
+| is `reviewing` or `submitted` | recorded `superseded`, no folder; the review is untouched |
+| already reaches as far (`last_new_index` at or past this run's last new index) | `superseded`, no folder |
+| holds a term this run also has, with a different value | `superseded`, no folder; `extra.recheck` and the log say `DISAGREES with review #N at a(k)` (indices, never a value), and a daemon repeats it as a heartbeat warning |
+| is `new`, reaches less, and agrees on every shared term | the folder is written and `db.replace_review_result` points the review at this attempt in one transaction; the old attempt becomes `superseded` with `extra.superseded_by` |
+| is `new`, reaches less, and its own b-file cannot be read (`livecheck.artifact_terms` raises `Unreadable`) | replaced as above, and the review's note and the log say `NOT compared with the result it replaced (...)` |
+
+The comparison reads the old result from its artifact folder with the card's own strict reader and
+compares values as canonical decimal text. `replace_review_result` reads the review again inside its
+transaction; if it moved meanwhile, the attempt is `superseded` and the folder just written stays,
+named on that row. A follow-up starts from oeis.org's known terms like any attempt, runs the program
+with the review's `program_sha` first, and its re-check (step 3) is the same.
 
 ### Pending re-checks: `attempt.retry_pending_rechecks`
 

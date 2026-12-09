@@ -35,21 +35,167 @@ decided that day, in their words where quoted:
   code change: the daemon's nightly live check stores what oeis.org holds
   (`livecheck.check_open_reviews`), and `groupReviews` in `dashboard/src/submit.ts` takes a review whose
   stored state is `live` or `partly_live` out of the cards and into the folded "no longer new" line.
-  **It needs the one-time migration** (`scripts/migrate_reviews_partB.py`), which on 2026-12-08 has
-  still not been run; until it is, no live answer is stored and nothing leaves the page.
+  **It needed the one-time migration** (`scripts/migrate_reviews_partB.py`), **which was run on the
+  real database on 2026-12-08 at 11:41 local time, on the user's "Run the migration now"**, by the
+  session, with no daemon and no dashboard running, after a rehearsal on a scratch copy. Read before
+  and after with a read-only query: 15 review rows, identical on their ten old columns (one hash), the
+  three live columns all NULL, every other table's row count unchanged, `integrity_check` ok,
+  `schema_version` 3; the backup is `data/oeisbot-before-partB.sqlite3` (7,843,840 bytes) and matches
+  the reading taken before. **No live check has been stored yet**: the first is the daemon's, at the
+  start of its next window, and until then every open card is blocked as "not checked against oeis.org
+  yet". Wherever a paragraph below says the database is not migrated, it describes an earlier day.
 - **The daemon stays armed** ("it should still stay armed"). It was running and paused on disk space
   that morning (6.0 GiB free by `df`; a run needs 10).
 - **Item 59 is committed and pushed together with Part B's `7687773`**, on the user's "go for it"
-  (`git log --oneline -3`, `git rev-parse --short origin/main`). **There is still no whole-suite pass
-  with item 59 in the tree**: the run of 2026-12-08 failed 101 tests, all in the six files that launch
-  the sandbox (`test_attempt`, `test_codegen`, `test_heartbeat`, `test_pari`, `test_sandbox`,
-  `test_verify`), with under 8 GiB free on the drive; the others passed, the documentation guards
+  (`git log --oneline -3`, `git rev-parse --short origin/main`). **The whole suite passed with item 59
+  in the tree later that day: 1561 passed in 140.63 s** (`python -m pytest -q -p no:cacheprovider`,
+  about 12:00 local time, 15 GiB free by `df`, on commit `80ab536` plus documentation edits only); it
+  is the item's first whole-suite pass, and wherever a paragraph below or in `CLAUDE.md` says there has
+  been none, it describes an earlier day. Nothing about gp's behaviour beyond what those tests run was
+  confirmed. At the commit itself there was none: the morning's run failed 101 tests, all in the six files that launch
+  the sandbox (`test_attempt.py`, `test_codegen.py`, `test_heartbeat.py`, `test_pari.py`, `test_sandbox.py`,
+  `test_verify.py`), with under 8 GiB free on the drive; the others passed, the documentation guards
   included.
 
+**History item 60, built the same day after the shelving, on the user's "If a term is found for a
+sequence, it should still search that sequence for more terms if they exist. I want to fix all the
+defects and open decisions before closing this project", and four answers by option** (one longer run
+a night at 3 hours; a longer result replaces the one on its review; an error run with nothing new
+retires its program at that budget; the Review inbox repeats the two warnings). What was built:
+
+- **A result gets one longer run.** `db.followup_reviews` lists the `new` reviews whose run stopped
+  for lack of time; `Daemon.followup` starts at most one a night, first thing, at the top tier;
+  `attempt_sequence(followup=)` passes the open-review gate for that review only; `attempt._resolve`
+  and `db.replace_review_result` put a longer, agreeing result on the same review and turn the old
+  attempt `superseded`. Six of the thirteen open reviews qualify that day (#1, #10, #11, #12, #13,
+  #14, by a read-only query). Reference: [daemon](daemon.md#one-longer-run-a-night-for-a-result-history-item-60-2026-12-08).
+- **A verified `ended_in_error` run with no new term is a dead end at budgets no larger than its own**
+  (`db.is_dead_end`): item 59's first open question, answered.
+- **The Review inbox repeats the card's two warnings** (`submission.inbox_warnings`, `/api/reviews`,
+  `dashboard/src/views.tsx`): item 59's second.
+- **A result's README names both memory figures for a gp run and has a "Searched to" row for a
+  predicate run** (`artifact.memory_line`, `artifact.searched_line`): the two defects the addendum
+  of 2026-12-07 names. The second is made visible, not removed: a slow predicate can still end with
+  no record of how far it searched, and the driver's block size was left alone on purpose.
+- **Checked:** 97 new tests in `tests/test_followup.py` (56 functions) and two rewritten in
+  `tests/test_endings.py`; the page built and its 122 node tests passed. **One independent agent
+  reviewed the change read-only** and found no blocker and six things to fix, all fixed and tested
+  the same day: the new dead-end clause read `extra` unguarded; a run the machine stopped used up
+  the result's one longer run; the longer run was not aimed at the program that found the result;
+  a review skipped every night for the network kept the others waiting; a disagreement reached
+  only a log line (it is a heartbeat warning now); and a replacement made without the comparison
+  said nothing (the review's note says so now). Its minor findings are in
+  [known limitations](known-limitations.md#the-longer-run-for-a-result-history-item-60-2026-12-08). **Not checked: no longer run
+  has been started against the real database or oeis.org.** The inbox's real-arithmetic warning was
+  seen in a browser on review #7's row (the real dashboard, reading only); the `ended_in_error` one
+  has no row to show it. Uncommitted until the user says.
+- **Three roadmap entries the session's own summary that day called open were already closed**, and
+  were left closed: value-dependence detection (item 4, left by the user on 2026-11-18), the
+  estimator's risk flags (item 10, "leave the rules", 2026-09-30) and the two program shapes that
+  never verify (item 7: the bulk printer is refused since item 53, the `iferr` wrap was declined).
+  Still not done, and not a defect: `tests/test_sandbox.py` under the scheduled task (plan A5).
+
 **The state it is shelved in.** Fifteen reviews, thirteen `new`; none submitted, none changed. Review #7
-(A331877) carries a wrong a(37) and is blocked; #15 (A162761) is correct but adds nothing. The two
-pipeline defects named in the addendum below are not fixed. `data/oeis_name.txt` is absent. The sections
-below are the record up to that day and are not revised.
+(A331877) carries a wrong a(37) and is blocked; #15 (A162761) is correct but adds nothing. Of the two
+pipeline defects named in the addendum below, the README's memory figure is fixed and the predicate
+search's missing frontier is stated in the README and not removed (item 60, above). `data/oeis_name.txt`
+is absent. The sections below this one are the record up to that day and are not revised.
+
+### Resume here (2026-12-08, end of the day)
+
+Written so that a session with no memory of the day can go on from this page alone.
+
+**What is committed and what is not** (`git log --oneline -2`, `git rev-parse --short origin/main`,
+`git status --short`, read that afternoon). `origin/main` and `HEAD` are `80ab536` (item 59 and the
+shelving note; it contains Part B's `7687773`). **All of history item 60 is in the working tree and
+uncommitted**: 19 modified tracked files and one new one.
+
+| What | Files |
+|---|---|
+| Code | `oeisbot/db.py`, `oeisbot/attempt.py`, `oeisbot/daemon.py`, `oeisbot/artifact.py`, `oeisbot/submission.py`, `oeisbot/dashboard/app.py`, `dashboard/src/views.tsx` |
+| Tests | `tests/test_followup.py` (new, untracked: **it must be added**), `tests/test_endings.py` |
+| Documentation | `CLAUDE.md`, `README.md`, and in `docs/`: `status.md`, `daemon.md`, `dashboard.md`, `data-and-schema.md`, `development.md`, `known-limitations.md`, `operations.md`, `pipeline.md`, `verification-and-estimation.md` |
+| Left out on purpose | `oeisbot-daemon.xml` (the scheduled task's definition; untracked since 2026-11-25) |
+
+**To commit and push it** (the user's to ask for or to do; the push needs the schannel flag on this
+machine):
+
+```
+git add oeisbot tests dashboard/src docs CLAUDE.md README.md
+git status --short            # expect only `?? oeisbot-daemon.xml` left unstaged
+git commit -m "Item 60: one longer run a night for a result; the open defects and decisions closed"
+git -c http.sslBackend=schannel push
+```
+
+`oeisbot/dashboard/static/` (the built page) is ignored by git and is rebuilt with `cd dashboard &&
+npm run build`; it was built from this tree on 2026-12-08.
+
+**What was checked, and how.** `python -m pytest -q -p no:cacheprovider`: **1658 passed** in about 147 s
+that afternoon, with 15 GiB free on `C:` (`df`), after the review's fixes. `scripts/check_docs.py`: no
+link problems. `cd dashboard && npm test`: 122 passed; `npm run build` succeeded. One independent agent
+reviewed the change read-only (it ran nothing of the project's and opened no database); its findings
+and what was done with each are in history item 60. **No mutation run was made for item 60.**
+
+**The real project that afternoon** (`ls -l`, and a read-only query through `file:...?mode=ro`):
+`data/oeisbot.sqlite3` 9,011,200 bytes dated Dec 8 11:41 (the migration), an empty `-wal`; 1,493
+attempts, 66 sessions, 15 reviews (13 `new`, 2 `rejected`), 1,431 predictions, 15 pick snapshots; no
+review has a stored live answer; `data/daemon/` holds `armed`, `heartbeat.json` and a log per day to
+`daemon-20261208.log` (537 bytes: the morning's pause on disk space); `data/writer.lock` exists, 0
+bytes, which is the normal state; no `MUTANT_IN_TREE.json`. No review row, attempt row or artifact
+folder was changed by item 60's work: the only write to the real database that day was the migration.
+**It all moves at 22:00**, when the scheduled task starts a night on this working tree.
+
+**What the first night on this code should show**, to be read the next day in
+`data/daemon/daemon-20261208.log` (and `-20261209.log` after midnight) and with `oeisbot daemon
+--status`; none of it had happened when this was written:
+
+1. The reviews' live check runs for the first time on the migrated table: one line per open review, and
+   the "To submit" page's cards stop saying "not checked against oeis.org yet".
+2. A line `daemon: a longer run for A385331 (review #1, a(25)..a(42) found with 1800 s), at tier long;
+   5 more result(s) wait their turn` and one session whose note ends `followup=review#1`. It needs 10 GiB free, a mirror no older than
+   the daemon's limit and a window with 3 hours and the start gate left; otherwise one line says why it
+   was not started and the ordinary sessions go on.
+3. Its outcome is one of: `review #1 now holds this longer result, a(..)..a(..)` (the review's
+   `attempt_id` and folder change, the old attempt #139 becomes `superseded`, and
+   `data/review1/SUBMISSION.md` no longer describes the review's current result); a `verified` row with
+   `extend_budget` (nothing more found in 3 hours; the result has had its longer run); `interrupted`
+   (the window ended; tried again another night); or a warning beginning `A385331: attempt #N DISAGREES
+   with review #1 at a(k)`, which means one of two verified runs is wrong and is the one outcome that
+   needs a person.
+4. On the following nights, one each: reviews #10, #11, #12, #13, #14 in that order, unless one is
+   skipped for the network and falls behind the others.
+
+A read-only way to see what is still waiting, from the project root (it opens the database `mode=ro`;
+write it to a file, not a shell heredoc):
+
+```python
+import sqlite3
+from oeisbot import db
+conn = sqlite3.connect("file:data/oeisbot.sqlite3?mode=ro", uri=True)
+conn.row_factory = sqlite3.Row
+for r in db.followup_reviews(conn, 3 * 3600):
+    print(r["id"], r["a_number"], r["first_new_index"], r["last_new_index"], r["prior_extend_s"], r["neutral_skips"])
+```
+
+**If the night went wrong because of item 60**, the least change that takes it out of the night is to
+remove the one call `self.followup()` at the start of `Daemon._sessions` in `oeisbot/daemon.py` (by day,
+no daemon running): the ordinary sessions do not depend on it, and nothing else in the item starts a
+run. `tests/test_followup.py`'s night tests then fail, by design.
+
+**What must not be done unasked**, unchanged by the shelving: commit or push; arm, disarm, start or
+stop the daemon; a sync, a session or `oeisbot attempt`; `oeisbot review set` or `review check`, a
+click on a write of the real dashboard (port 8765) or a POST to its three routes; anything that
+"unblocks" review #7; a change to `pari.py`'s measured lists or to the predicate driver's block size;
+lowering a disk reserve; `data/item58/mutate.py` or `data/item59/mutate.py`; `git stash`, `git
+checkout .` or `git clean`. **The 22:00 rule still holds**: the tree is green and no night-path file is
+half-edited at that hour.
+
+**What is left, all of it the user's and none of it owed**: asking for the commit and push above;
+reading the first night's log; the thirteen open reviews, which the shelving leaves as they are
+(nothing is to be submitted); `data/oeis_name.txt`; disk space on `C:` when it runs short again (the
+daemon pauses under 10 GiB). Not done and not a defect: `tests/test_sandbox.py` under the scheduled
+task (plan A5). **Nothing on the roadmap is open.** What item 60 itself leaves imperfect is in
+[known limitations](known-limitations.md#the-longer-run-for-a-result-history-item-60-2026-12-08).
 
 ## Resume here (2026-12-01)
 
@@ -1638,7 +1784,7 @@ first night the armed daemon runs, the database is written every night**, and th
 complete list of what changed it: the nights' own record is `data/daemon/daemon-YYYYMMDD.log` and the
 `sessions` table.
 
-1561 tests pass and `scripts/check_docs.py` reports no link problems. **For the 1561 that first clause is not yet true and must be read as "are collected"**: 1561 is the count of `python -m pytest --collect-only -q -p no:cacheprovider` on 2026-12-01 with history item 59 in the working tree, uncommitted (114 more than 1447: 73 in `tests/test_pari.py`, the new `tests/test_endings.py` with 29, 7 in `tests/test_submission.py`, 2 each in `tests/test_codegen.py` and `tests/test_recheck.py`, 1 in `tests/test_attempt.py`), and no whole run of them has passed, because the drive was too full for the sandbox that day; the one whole run made, by the building session's account, ended 1451 passed and 104 failed of 1555. The sentence keeps its old shape because `tests/test_docs.py` finds the total by it. (The last total that did pass whole is 1447: the 1447 is the whole suite run on 2026-11-25 with all four slices of item 58's Part B in the working tree, uncommitted, by the documentation pass for slices 3 and 4 after these pages carried the new counts: 1447 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 122 more than with slices 1 and 2, of which 111 are new cases in `tests/test_dashboard.py` (91 to 202), 10 in `tests/test_reviews_partB.py` (73 to 83) and 1 in `tests/test_daemon.py` (110 to 111); slice 4 is frontend and added no Python test. Before it, 1325 was the whole suite run earlier the same day with slices 1 and 2, by the documentation pass for slice 2: 1325 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 204 more than with slice 1 alone, of which 101 are the new `tests/test_livecheck.py`, 73 the new `tests/test_reviews_partB.py`, 18 new cases in `tests/test_submission.py`, 9 in `tests/test_daemon.py`, 2 in `tests/test_dashboard.py` and 1 in `tests/test_guard.py`. Before it, 1121 was the whole suite run earlier the same day with slice 1 alone, by the documentation pass for that slice: 1121 collected, 218 more than before, of which 190 were the new `tests/test_submission.py` and 28 new cases in `tests/test_dashboard.py`. Before it, 903 was the whole suite run on 2026-11-23 with items 57 and 58 in the working tree, section F's safeguards included, by the documentation pass for section F after these pages carried the new counts: 903 passed, the 3 documentation guards included. The run before it, 886 passed, was the audit of item 58's docs earlier the same day. Before that the last full run was the final audit's, `data/item58/final_audit.md`: 883 passed, the 3 guards failing by design until the docs caught up. `C:` had 31 GB free that day.) Every decision made so far is in the
+1658 tests pass and `scripts/check_docs.py` reports no link problems. **That clause is true since 2026-12-08** (1658 passed in a whole run on 2026-12-08, with history item 60 and its review's fixes in the tree; 1561 passed whole earlier that day with item 59 alone, its first whole-suite pass; the 97 more are the new `tests/test_followup.py`). **Until that day it had to be read as "are collected" for the 1561**: 1561 is the count of `python -m pytest --collect-only -q -p no:cacheprovider` on 2026-12-01 with history item 59 in the working tree, uncommitted (114 more than 1447: 73 in `tests/test_pari.py`, the new `tests/test_endings.py` with 29, 7 in `tests/test_submission.py`, 2 each in `tests/test_codegen.py` and `tests/test_recheck.py`, 1 in `tests/test_attempt.py`), and no whole run of them has passed, because the drive was too full for the sandbox that day; the one whole run made, by the building session's account, ended 1451 passed and 104 failed of 1555. The sentence keeps its old shape because `tests/test_docs.py` finds the total by it. (The last total that did pass whole is 1447: the 1447 is the whole suite run on 2026-11-25 with all four slices of item 58's Part B in the working tree, uncommitted, by the documentation pass for slices 3 and 4 after these pages carried the new counts: 1447 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 122 more than with slices 1 and 2, of which 111 are new cases in `tests/test_dashboard.py` (91 to 202), 10 in `tests/test_reviews_partB.py` (73 to 83) and 1 in `tests/test_daemon.py` (110 to 111); slice 4 is frontend and added no Python test. Before it, 1325 was the whole suite run earlier the same day with slices 1 and 2, by the documentation pass for slice 2: 1325 collected by `python -m pytest --collect-only -q -p no:cacheprovider`, 204 more than with slice 1 alone, of which 101 are the new `tests/test_livecheck.py`, 73 the new `tests/test_reviews_partB.py`, 18 new cases in `tests/test_submission.py`, 9 in `tests/test_daemon.py`, 2 in `tests/test_dashboard.py` and 1 in `tests/test_guard.py`. Before it, 1121 was the whole suite run earlier the same day with slice 1 alone, by the documentation pass for that slice: 1121 collected, 218 more than before, of which 190 were the new `tests/test_submission.py` and 28 new cases in `tests/test_dashboard.py`. Before it, 903 was the whole suite run on 2026-11-23 with items 57 and 58 in the working tree, section F's safeguards included, by the documentation pass for section F after these pages carried the new counts: 903 passed, the 3 documentation guards included. The run before it, 886 passed, was the audit of item 58's docs earlier the same day. Before that the last full run was the final audit's, `data/item58/final_audit.md`: 883 passed, the 3 guards failing by design until the docs caught up. `C:` had 31 GB free that day.) Every decision made so far is in the
 table below; what could come next is in [next steps](#open-offers-and-next-steps).
 
 ## Offers G, H and F, one at a time (done)
@@ -1826,9 +1972,9 @@ critic's findings, summarised in history item 41.
 3. **Confirm the machine is still set up** (every command should succeed without reinstalling):
 
    ```
-   .venv\Scripts\python -m pytest            # expect 1561 passed (on an otherwise idle machine: history item 30).
-                                             # NOT YET SEEN at 1561 (2026-12-01, item 59): the drive was too full for
-                                             # the sandbox that day; 1447 passed on 2026-11-25.
+   .venv\Scripts\python -m pytest            # expect 1658 passed (on an otherwise idle machine: history item 30).
+                                             # Seen on 2026-12-08, once the drive had room: 1561 with item 59 alone,
+                                             # then 1635 with item 60. Not seen from 2026-12-01 until then.
                                              # 90 failures that all say disk_cap mean C: has under 8 GiB free, not a bug
                                              # (that count of 90 is item 56's; item 58 added tests that run the sandbox).
                                              # No test can touch the real database, mirror or network any more:
@@ -2137,9 +2283,9 @@ critic's findings, summarised in history item 41.
 
 ## Where things stand
 
-- **Build:** all eight steps of the [design spec](design-spec.md) are implemented, with 1561 passing tests
-  (1561 collected on 2026-12-01 with history item 59 in the tree; **not yet seen passing as a whole**,
-  the drive being too full for the sandbox that day; 1447 passed on 2026-11-25).
+- **Build:** all eight steps of the [design spec](design-spec.md) are implemented, with 1658 passing tests
+  (a whole run on 2026-12-08, with history item 60 in the tree; 1561 passed whole earlier that day with
+  item 59 alone, which had not been seen passing while the drive was too full, from 2026-12-01).
 - **The daemon is armed since 2026-11-25, by the user, and tests cannot reach the real project by two
   independent layers** (item 58, section F, 2026-11-23; commit `11f027e`). `oeisbot daemon` runs a night
   only where a person has run `oeisbot daemon --arm` (a file, `data/daemon/armed`; the user wrote it on
@@ -6320,6 +6466,59 @@ killed` with the tree reported changed, the building session having added the un
     a review. Stored rows and written folders were not rewritten: #741 and #886 stay `finished`.
     **Nothing was submitted and no review's status was changed.** The verdicts on reviews #4 to #9
     are in [resume here](#the-six-new-reviews-the-verdicts-of-2026-12-01).
+
+60. **One longer run a night for a result, and the open defects and decisions closed (2026-12-08;
+    uncommitted when written).** *Asked by the user after shelving:* "If a term is found for a
+    sequence, it should still search that sequence for more terms if they exist. I want to fix all
+    the defects and open decisions before closing this project". Until then a sequence with an open
+    review was never attempted again, so a result whose run had stopped only because its 30 minutes
+    ran out stayed at that length for good. *Decided by option questions:* one longer run a night at
+    the top tier (3 hours); a longer result replaces the one on its review, only while the review is
+    `new`; a verified run that ends on an error with no new term retires its program at that budget;
+    the Review inbox repeats the card's two warnings.
+    - *Built, the follow-up:* `db.FOLLOWUP_STOPS`, `db.followup_reviews` (which `new` reviews may get
+      one: stop was `extend_budget`, `interrupted`, or `infeasible` not on memory alone; found under a
+      shorter extension; entry still `more`; stored live state none or `still_new`; no pending
+      re-check; not already tried at that extension); `Daemon.followup`, called first in
+      `Daemon._sessions` (`FOLLOWUP_EVERY_S`, 12 hours; needs the whole extension inside the window);
+      `attempt_sequence(followup=)` and `run_session(followup=)` (the open-review gate opens for that
+      review only; rows carry `extra.followup_of`); `attempt._resolve` with `_keeps_its_result`
+      (replace only when it reaches further and agrees on every shared term; `DISAGREES` otherwise);
+      `db.replace_review_result` (one transaction; live columns emptied; old attempt `superseded`).
+    - *Built, the rest:* `db.ENDED_IN_ERROR` and its clause in `db.is_dead_end`;
+      `submission.inbox_warnings`, three fields on `/api/reviews`, two warnings in
+      `dashboard/src/views.tsx`; `artifact.memory_line` and `artifact.searched_line`.
+    - *Not changed, on purpose:* `select.candidates` (a sequence with an open review is still never
+      drawn); the predicate driver's first block of 10,000 candidates, which is why a slow predicate
+      can end with no recorded frontier (changing it re-keys every predicate program and was not
+      measured: the README now says the bound is missing instead); no fourth dashboard write; no new
+      `Budgets` field; no review's status.
+    - *Reviewed* by one independent agent, read-only, walled from the project (no pytest, no
+      import of `oeisbot`, no database, no git). No blocker; six findings fixed the same day: (1) the
+      new dead-end clause read `attempts.extra` unguarded, so a hand-edited row raised inside the
+      pool build and a string compared as larger than any number (now `json_valid` and `json_type`);
+      (2) a run the machine stopped (`disk_cap`, `launch_error`, `harness_error`) used up the
+      result's one longer run (`db._FOLLOWUP_NEUTRAL_STOPS`); (3) the longer run went to the plan's
+      first candidate, not the program that found the result (sorted by the review's `program_sha`);
+      (4) the oldest review, skipped nightly for the network or a fault of the daemon's, kept every
+      other waiting (ordered by `neutral_skips`, then id); (5) a disagreement reached only the log (a
+      heartbeat warning now, `attempt.DISAGREES`); (6) an unreadable old b-file meant a silent
+      replacement with no comparison (the review's note now says `NOT compared with the result it
+      replaced` and why). One wording fix beside them (`searched_line` when heartbeats were sent and
+      dropped). Its ten minor findings and its list of untested behaviour are in
+      [known limitations](known-limitations.md#the-longer-run-for-a-result-history-item-60-2026-12-08);
+      of the untested ones, tests were added for malformed `extra`, machine-failure rows, the real
+      `followup_of` write, a raise with the pick in hand and the unreadable-artifact branch, and
+      **not** for: `_resolve` when `replace_review_result` returns False, a retry over an
+      `.incomplete` folder after a follow-up, and the `may_start` machine check inside the session.
+    - *Measured:* 1658 tests pass (97 new in `tests/test_followup.py`, two rewritten in
+      `tests/test_endings.py`), 122 node tests pass. `db.followup_reviews` read against the real
+      database, read-only: reviews #1, #10, #11, #12, #13, #14, each found with 1,800 s. The inbox's
+      real-arithmetic warning seen in a browser on review #7's row.
+    - *Not done:* a commit; a mutation run; any real follow-up run (the first is the daemon's, the
+      night of 2026-12-08). **Nothing was submitted and no review's status was changed.** The same
+      day's migration of the `reviews` table is recorded in
+      [the shelved section](#shelved-on-2026-12-08-read-this-first).
 
 ## Open offers and next steps
 

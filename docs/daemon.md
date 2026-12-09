@@ -438,6 +438,53 @@ and the dashboard line says `... (it was checking reviews against oeis.org when 
 (2026-11-25, before the first night), and until the migration the step can only skip. The scheduled
 task runs the working tree, so the night of 2026-11-25 runs this step in its skipping form.
 
+## One longer run a night for a result (history item 60, 2026-12-08)
+
+The user's decision: "If a term is found for a sequence, it should still search that sequence for more
+terms if they exist", one a night. A sequence with an open review is still never *drawn*
+(`select.candidates`); instead `Daemon.followup` runs first in `_sessions`, after the review check and
+before the ladder, and starts at most one session of one named pick.
+
+- **Which result.** `db.followup_reviews(conn, extend_wall_s)` with the top tier's extension
+  (`TIERS[-1]`, `long`: 600 s to verify, 3 hours to extend), oldest review first. A review is listed
+  when it is `new`; its run stopped as `extend_budget`, `infeasible` (not on memory alone) or
+  `interrupted` (`db.FOLLOWUP_STOPS`) under a shorter extension than that; the entry is still `more`
+  in the table; the stored live check, if any, says `still_new`; no win of the sequence waits for a
+  re-check; and no later row already tried it (a run at that extension or longer that neither its
+  caller nor the machine stopped: not `interrupted`, `launch_error`, `disk_cap` or `harness_error`;
+  or a skip other than `bfile_error`, `daemon_error`, `open_review`, `recheck_pending`).
+  So each result gets one longer run per budget, and one that was cut short or lost to the machine is
+  tried again. Among those listed, the one with the fewest such neutral skips since its result goes
+  first, then the oldest, so that a review whose attempt fails before it starts every night does not
+  keep the others waiting. The
+  other stops are left out because time alone cannot help them: `max_new_terms` is a cap, `finished`
+  and `ended_in_error` are the program's own ending, and `over_prediction` would be killed at the same
+  term again.
+- **When not.** Not when a stop is pending; not when a row carrying `extra.followup_of` was started in
+  the last `FOLLOWUP_EVERY_S` (12 hours: a second start in one night starts no second run); not when
+  the window has less left than `start_gate_s(budgets) + extend_wall_s` (215 minutes at the top tier:
+  a run cut short would only be tried again); not on a mirror older than `STALE_SYNC_DAYS`. The last
+  two are logged. While disk or RAM is short it waits, as the sessions do.
+- **How.** `run_session(budgets, a_numbers=[A], followup={A: review_id}, snapshot=False, ...)`, with
+  the note `daemon=1 tier=long followup=review#N`. `attempt_sequence(followup=N)` passes the
+  open-review gate for that review only and only while it is `new`, runs the program that found the
+  review's result before the entry's other candidates (by `program_sha`; the loop stops at the first
+  program that verifies), and every run row it writes carries `extra.followup_of`. The run starts from oeis.org's known terms like any other and recomputes the
+  terms the review holds on the way.
+- **What it leaves.** A result that reaches further and agrees with the review's replaces it
+  (`db.replace_review_result`: same review id and status, a line added to its note, the live columns
+  emptied, the old attempt turned `superseded` with `extra.superseded_by`). One that reaches no
+  further is `superseded` with no folder. Two verified runs that differ on a term both hold are logged
+  as `DISAGREES ...`, the review keeps its result, and the daemon repeats the sentence as a warning
+  in its heartbeat, which `--status` and the dashboard show: neither result is to be trusted until a
+  person has found out which is wrong. A review whose own b-file cannot be read is replaced without
+  the comparison, and its note then says `NOT compared with the result it replaced` and why. **The daemon still moves no review's status.**
+- **A fault** is logged and charged to the sequence in hand as a session's is (`_session_raised`), and
+  the night's sessions go on.
+
+On 2026-12-08 six of the thirteen open reviews qualify (#1, #10, #11, #12, #13, #14), by a read-only
+query of the real database that day; nothing had been run.
+
 ## The budget ladder
 
 `daemon.TIERS`, lowest first. Each is `config.DEFAULT_BUDGETS` with two times replaced (`Tier.budgets`);
@@ -515,8 +562,8 @@ Otherwise it is held. The two cases that hold are therefore:
 
 - **a run that retired nothing**: `searched_bound`, `over_prediction`, `memory_cap`, `finished`,
   `ended_in_error` (since history item 59, 2026-12-01: a run that ended on an error after verifying;
-  it is no dead end, so the sequence is held for the period and then run again, an open question
-  recorded in [known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59)),
+  with new terms it retires nothing, so the sequence is held for the period and then run again; with
+  no new term it is, since 2026-12-08, a dead end at budgets no larger than its own, by `db.is_dead_end`),
   a verified run cut
   off by a smaller extension than a dead end needs, and the like, at budgets no smaller than the
   tier's, with the entry unchanged. Such a sequence stays in the pool exactly as it was, and a loop

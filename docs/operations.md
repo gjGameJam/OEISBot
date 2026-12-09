@@ -25,7 +25,7 @@ uv venv .venv --python 3.11
 uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 .venv\Scripts\oeisbot setup
 .venv\Scripts\oeisbot sync
-.venv\Scripts\python -m pytest            # 1561 tests, about 100 s until November 2026 and about 140 s since item 58's Part B (the 1561 of item 59 have not had a timed whole run: the drive was too full on 2026-12-01); confirms the sandbox works on this machine
+.venv\Scripts\python -m pytest            # 1658 tests, about 100 s until November 2026 and about 140 s since item 58's Part B (about 150 s at 1635 on 2026-12-08, when the drive had room again and the whole suite passed); confirms the sandbox works on this machine
 ```
 
 Optional dashboard: see [dashboard](dashboard.md#running-it).
@@ -206,6 +206,9 @@ Prefer `--stop`.
 | `daemon: not started: not armed` (log, exit code 2), `not armed: a start will do nothing ...` (`--status`), `Daemon is not armed ...` (dashboard) | the daemon was started on a machine where `--arm` has not been run, or after `--disarm`. Nothing ran and nothing was touched but the log | if you want nights to run, `oeisbot daemon --arm`; if not, nothing. If you did not start it, find what did (the scheduled task, a script) |
 | `the live check is skipped: the reviews table has not been migrated ...` (a warning, every night) | the database is from before item 58's Part B, slice 2, so the nightly review check cannot store an answer. The night's sessions ran as usual. **This is the state of this machine on 2026-11-25** | run the migration once, by day ([below](#migrating-the-reviews-table-once)); until then nothing is lost but the check |
 | `review #N was not checked against oeis.org: ...` (a warning) | the nightly review check could not get an answer for that one review: oeis.org could not be read, or the response was not the entry or not the whole b-file, or the review's own artifact cannot be used. The review keeps the answer it had | nothing if it happens once; `oeisbot review check N` by day to try again ([below](#checking-a-review-against-oeisorg)). The same warning every night for one review means its entry's live b-file or its artifact needs looking at |
+| `a longer run for A... (review #N, a(i)..a(j) found with 1800 s), at tier long; K more result(s) wait their turn` (log) | the night's one follow-up is starting (history item 60): a 3-hour run of a result that stopped for lack of time | nothing. Its outcome is on the next lines; see [A longer run for a result](#a-longer-run-for-a-result-history-item-60) |
+| `N result(s) could use a longer run, but M min are left in the window and one needs ...; not tonight`, or `... but the mirror has not synced for over D days; not on stale data` (log) | the window has less than the start gate plus 3 hours left, or the mirror is too old. (When one was started within the last 12 hours nothing is logged.) | nothing: another night |
+| `A...: attempt #N DISAGREES with review #M at a(k): two verified runs give different values ...` (a warning) | a longer run and the stored result differ on a term both computed. Nothing was replaced | **do not submit either result.** Read both programs and `data/runs/` logs, recompute a(k) independently, and reject the review if its result is the wrong one |
 | `the reviews' live check failed (...); the night goes on` (a warning) | a fault in the review check as a whole | read the log; the sessions were not affected |
 
 ## Command reference
@@ -503,6 +506,41 @@ dashboard's inbox:
       18 new terms, a(25)..a(42), from A385331 %o (PARI) block 1, attempt #139
       artifacts\A385331\attempt-139
 ```
+
+### A longer run for a result (history item 60)
+
+Since 2026-12-08 the daemon gives each result one longer run, one result a night, before its ordinary
+sessions. Nothing has to be done for it, and no command starts one by hand.
+
+- **Which results:** a review still `new` whose run stopped because its time ran out (`extend_budget`,
+  `interrupted`, or `infeasible` for time), found with less than the top tier's 3 hours, whose sequence
+  still has keyword `more` and whose terms oeis.org did not have at the last live check. A result that
+  ended for another reason (a crash, a timeout on one term, memory) gets none: more time would not
+  help.
+- **What you see when it finds more:** the review keeps its number and its place on the "To submit"
+  page, and now shows the longer range. Its note has a line `replaced by a longer run (attempt #N,
+  a(i)..a(k)); it held attempt #M, a(i)..a(j)`. Its folder is the new attempt's (`artifacts/A.../attempt-N/`); the old
+  folder stays on disk and its attempt shows as `superseded` in the Attempts tab. The two ticks on its
+  card are cleared, and the card is blocked as "not checked against oeis.org yet" until the next
+  night's live check or a Check now. **Anything you prepared by hand from the old result (a DATA line,
+  a b-file, `data/review1/SUBMISSION.md`) is out of date.**
+- **When it finds nothing more:** the review is as it was, and the result is not run again by the
+  daemon.
+- **To keep a result from being replaced** while you work on it, mark it `reviewing` on the page:
+  only `new` reviews are touched. If you do so while its longer run is under way, that run's result is
+  dropped (its terms are in `data/runs/` only).
+- **If the note says `NOT compared with the result it replaced (...)`**, the old folder's b-file could
+  not be read, so the usual check that the two results agree was skipped. Compare the two folders'
+  b-files by hand before trusting the new one.
+- **A `DISAGREES` warning** on the dashboard's daemon line is the one case that needs you: see the
+  table under [Running unattended](#running-unattended-oeisbot-daemon).
+
+Two lines of a result's README changed with the same item. `Peak memory` for a PARI run now gives both
+figures: gp's own stack between terms, and the job's peak (which for gp is the reserved stack, not use).
+A predicate search has a `Searched to` row: either how far past the last term the driver reported
+having tested, or that nothing recorded it, in which case no bound on the next term can be taken from
+the run. And the Review inbox now shows, on a result's row, the same two warnings its card shows: that
+the run ended on an error after verification, and that the program computes with real numbers.
 
 ### Programs that compute with real numbers (history item 59)
 

@@ -128,9 +128,10 @@ def test_an_error_before_verification_and_a_stop_of_our_own_are_as_they_were():
     assert ours._result(ended(GP_STACK, status=Status.STOPPED), None).stop is Stop.MAX_NEW_TERMS
 
 
-def test_ended_in_error_retires_nothing():
-    """Like `finished` it is no deterministic failure: the terms before the error were verified, and
-    `db.is_dead_end` names no clause for it."""
+def test_ended_in_error_is_no_deterministic_failure():
+    """Like `finished` it is no deterministic failure: the terms before the error were verified. (Since
+    2026-12-08 `db.is_dead_end` has a clause of its own for a verified one with nothing new, at budgets
+    no larger than the run's: tests/test_followup.py.)"""
     from oeisbot import db
     assert Stop.ENDED_IN_ERROR.value == "ended_in_error"
     assert Stop.ENDED_IN_ERROR.value not in db.DETERMINISTIC_FAILURES
@@ -246,19 +247,22 @@ def test_a_sandbox_stop_after_verification_keeps_its_name_over_an_error_on_stder
     assert r.stop is Stop.MEMORY_CAP and r.detail.endswith(verify.ALREADY_FAILED_NOTE)
 
 
-def test_a_verified_run_that_ended_in_error_is_no_dead_end_in_the_table(tmp_path):
-    """Not only by the constants: a stored row of this kind keeps its program runnable, as `finished`
-    did. (Whether a deterministic error should retire the program is an open question, recorded in
-    docs/known-limitations.md; today it is cooled like any other row and tried again.)"""
+def test_a_verified_run_that_ended_in_error_is_a_dead_end_only_under_its_own_budgets(tmp_path):
+    """The user's answer of 2026-12-08 to the question this test used to record as open: a verified run
+    that ended on an error with nothing new retires its program at budgets no larger than its own, and
+    `finished` still retires nothing."""
     from oeisbot import db
     conn = db.connect(tmp_path / "t.sqlite3")
     conn.execute("INSERT INTO sequences(a_number, name, offset, keywords, data_terms, program_langs, more_credits,"
                  " synced_at) VALUES ('A999999', 'x', 0, 'more', 31, 'pari', 0, '2026-12-01T00:00:00+00:00')")
-    for mode in ("ended_in_error", "finished"):
+    for mode, sha in (("ended_in_error", "sha"), ("finished", "other")):
         conn.execute("""INSERT INTO attempts(a_number, strategy, program_sha, started_at, verified, known_terms,
                                              new_terms, runtime_s, cpu_s, outcome, failure_mode, detail, extra)
-                        VALUES ('A999999', 'pari:a(n)', 'sha', '2026-12-01T00:00:00+00:00', 1, 31, 0, 5.0, 5.0,
+                        VALUES ('A999999', 'pari:a(n)', ?, '2026-12-01T00:00:00+00:00', 1, 31, 0, 5.0, 5.0,
                                 'verified', ?, 'd', '{"extend_wall_s": 99999, "mem_cap_bytes": 99999999999}')""",
-                     (mode,))
-    assert db.is_dead_end(conn, "A999999", "sha", 31, FAST) is None
+                     (sha, mode))
+    assert db.is_dead_end(conn, "A999999", "sha", 31, FAST)["failure_mode"] == "ended_in_error"
+    assert db.is_dead_end(conn, "A999999", "other", 31, FAST) is None
+    from dataclasses import replace
+    assert db.is_dead_end(conn, "A999999", "sha", 31, replace(FAST, extend_wall_s=100000)) is None
     conn.close()

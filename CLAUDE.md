@@ -6,11 +6,59 @@ Guidance for coding agents working in this repository.
 the daemon stays armed, the "To submit" page stays as the delta between oeis.org and our findings, and
 item 59 was committed and pushed that day with no whole-suite pass). The record is the first section of
 `docs/status.md`, "SHELVED on 2026-12-08"; where the paragraphs below say item 59 is uncommitted or
-Part B is not pushed, they describe 2026-12-01.
+Part B is not pushed, they describe 2026-12-01. **The real database WAS migrated on 2026-12-08**
+(`scripts/migrate_reviews_partB.py`, on the user's "Run the migration now"; backup
+`data/oeisbot-before-partB.sqlite3`): wherever a paragraph below says it is not migrated, that is
+history too.
+
+**After item 60 (2026-12-08, the user's last decisions before shelving): what binds, and what it
+overrides below.** The user: "If a term is found for a sequence, it should still search that sequence
+for more terms if they exist. I want to fix all the defects and open decisions before closing this
+project", then four answers by option. **A result gets one longer run** (`db.followup_reviews`,
+`Daemon.followup`, `attempt_sequence(followup=)`, `attempt._resolve`, `db.replace_review_result`;
+reference `docs/daemon.md`, "One longer run a night for a result"; tests `tests/test_followup.py`, no
+sandbox mark). **A sequence with an open review is still never drawn**: `select.candidates` is
+unchanged, and the open-review gate in `attempt_sequence` opens only for the review named by
+`followup=` and only while it is `new`; do not widen either. **The follow-up runs the program that found the result first** (by `program_sha`), **and a run the
+machine or the caller stopped never uses up the one longer run** (`db._FOLLOWUP_NEUTRAL_STOPS`).
+**Only `db.FOLLOWUP_STOPS`
+(`extend_budget`, `infeasible` not on memory alone, `interrupted`) qualify**: the other stops cannot
+gain from time, do not add them without a reason of that kind. **One a night, at the top tier, one
+per budget per result** (`FOLLOWUP_EVERY_S`; the window must hold the whole extension). **A longer
+result replaces the review's only when it reaches further, agrees on every shared term and the review
+is still `new`**; a disagreement is an alarm, never a replacement, its message names indices and
+never a value, and the daemon repeats it as a heartbeat warning (`attempt.DISAGREES`); a replacement
+made without the comparison (the old b-file unreadable) says so in the review's note. **The new
+dead-end clause reads `extra` only through `json_valid` and `json_type`**: keep new SQL over
+`attempts.extra` guarded the same way. One independent agent reviewed the item read-only; its six
+should-fix findings were fixed and tested the same day. **`db.replace_review_result` is the fourth function that writes a `reviews` row** (with
+`set_review_status`, `set_review_live`, `publish_review`; `_insert_review` for a new one): it reads
+the review inside its own transaction, empties the three live columns (`set_review_live` is still the
+only one that fills them), and turns the replaced attempt `superseded` with `extra.superseded_by` so
+that `dashboard.app.WIN` counts one win per sequence. **The daemon still moves no review's status.**
+**A verified `ended_in_error` run with no new term is now a dead end at budgets no larger than its
+own, time and memory both** (`db.ENDED_IN_ERROR`, the clause in `db.is_dead_end`): this overrides the
+sentence in the item-59 paragraph below that says it is in no dead-end clause; it still stays out of
+`db.DETERMINISTIC_FAILURES`, and a run with new terms is never retired. **The Review inbox repeats
+the card's two warnings** (`submission.inbox_warnings`; `/api/reviews` sends the facts and never the
+run's `detail`). **A README names both memory figures for a gp run and has a "Searched to" row for a
+predicate run** (`artifact.memory_line`, `artifact.searched_line`); **the predicate driver's block
+size was NOT changed and must not be without the measurement its comment asks for** (a change gives
+every predicate program a new `program_sha`). Item 60 is uncommitted until the user says otherwise;
+**no longer run has been started against the real database or oeis.org** (`db.followup_reviews` was
+read against it once, read-only: reviews #1, #10, #11, #12, #13, #14), and the page change was built,
+node-tested and seen once in a browser (review #7's row; the `ended_in_error` warning has no row to
+show it). What it leaves open: `docs/known-limitations.md`, "The longer
+run for a result".
 
 **Start here:** `docs/status.md` has the current state, decisions made with the user, open offers and
 next steps. Read it before doing anything, and update it before ending a working session. The user
-commits the work themselves; do not commit or push unless asked. **The resume point is its first
+commits the work themselves; do not commit or push unless asked. **The resume point since 2026-12-08
+is "Resume here (2026-12-08, end of the day)", inside that page's first section**: what is committed
+(`80ab536`) and what is not (all of item 60, file by file, with the commands to commit and push it),
+what was checked, the real project's reading that afternoon, what the first night on this code should
+show and where to read it, the one-line way to take the follow-up out of a night, and what must not
+be done unasked. Read it first. **Until then the resume point was the page's next
 section, "Resume here (2026-12-01)"**: what is committed and what is not, what happened in the six
 nights since 2026-11-25 and what the user decided on 2026-12-01, the verdicts on the six new reviews,
 what must not be done unasked, what remains for the user in order with the command for each, where
@@ -670,7 +718,7 @@ Windows-only in practice: the sandbox is a Job Object + AppContainer (`oeisbot/s
 ## Commands
 
 ```
-.venv\Scripts\python -m pytest                 # 1561 tests, ~100 s before item 58's Part B and ~140 s with it (1447 then; the 1561 of item 59 have no timed whole run yet); sandbox tests skip if `oeisbot setup` has not run, and FAIL with disk_cap under 8 GiB free
+.venv\Scripts\python -m pytest                 # 1658 tests, ~100 s before item 58's Part B and ~140 s with it (1447 then; about 150 s at 1658, 2026-12-08, the first whole-suite passes with items 59 and 60); sandbox tests skip if `oeisbot setup` has not run, and FAIL with disk_cap under 8 GiB free
 .venv\Scripts\python -m pytest tests/test_sandbox.py
 .venv\Scripts\oeisbot setup                    # sandbox runtimes + AppContainer grants + database (idempotent)
 .venv\Scripts\oeisbot sync --no-pull           # rebuild the candidate table from the local oeisdata clone

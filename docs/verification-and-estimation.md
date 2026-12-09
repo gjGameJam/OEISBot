@@ -428,12 +428,16 @@ the program wrote. The artifact's README and the "To submit" card read that endi
 constant a second time because it may import nothing that can start a program, and
 `tests/test_submission.py` asserts `submission.ALREADY_FAILED_NOTE == verify.ALREADY_FAILED_NOTE`.
 
-**It is not a dead end.** Like `finished`, it is outside `db.DETERMINISTIC_FAILURES` and no clause of
-`db.is_dead_end` matches it (`test_ended_in_error_retires_nothing`,
-`test_a_verified_run_that_ended_in_error_is_no_dead_end_in_the_table`). A verified run of this kind with
-no new term is therefore held back by the daemon's cooldown and then run again, although the same error
-will usually recur: [known limitations](known-limitations.md#how-a-runs-ending-is-recorded-and-programs-that-round-a-real-history-item-59)
-records that as an open question.
+**It is no deterministic failure, and since 2026-12-08 a dead end only at its own budgets.** Like
+`finished`, it is outside `db.DETERMINISTIC_FAILURES` (`test_ended_in_error_is_no_deterministic_failure`).
+Until 2026-12-08 no clause of `db.is_dead_end` matched it, so a verified run of this kind with no new
+term was cooled and run again although the same error usually recurs. The user decided that day
+("Retire at that budget"): such a run retires its program for that sequence and that number of known
+terms when the budget planned is no larger than the run's own in extension time **and** effective
+memory cap (`extra.extend_wall_s`, `extra.mem_cap_bytes`), because the error may be a resource limit
+that more of either would pass. A row that does not record both retires nothing. A run with new terms
+is never a dead end (`test_a_verified_run_that_ended_in_error_is_a_dead_end_only_under_its_own_budgets`,
+and the section on an error run in `tests/test_followup.py`).
 
 **What the model is told.** `codegen.slow_program_note` gives a run that stopped as `ended_in_error` the
 same advice as `finished` (the program may only cover the known range; write one that keeps going) and

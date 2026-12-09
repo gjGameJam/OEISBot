@@ -127,6 +127,7 @@ def write(result: AttemptResult, attempt_id: int, entry_name: str, budgets: Budg
                      "comparison, a test or a loop bound taken from a real came out right for the new ones. "
                      "Recompute at a higher precision.")
     warnings = "\n" + "\n\n".join(notes) + "\n" if notes else ""
+    memory, searched = memory_line(result), searched_line(result)
     total_new_s = sum(t.dt for t in new)
     (folder / "README.md").write_text(f"""# {a}: {len(new)} new term(s), a({first.n})..a({last.n})
 
@@ -141,8 +142,8 @@ you do not understand. This folder exists so you can decide.
 | Known terms reproduced | {result.reproduced} of {k.count} ({k.describe()}) |
 | New terms | a({first.n})..a({last.n}), largest {max(len(str(abs(t.value))) for t in new)} digits |
 | Time on new terms | {total_new_s:.1f} s wall |
-| Peak memory | {result.peak_mem_bytes / 2**20:.0f} MiB |
-| Why it stopped | {result.stop.value}: {result.detail.replace("|", chr(92) + "|")} |
+| Peak memory | {memory} |
+{searched}| Why it stopped | {result.stop.value}: {result.detail.replace("|", chr(92) + "|")} |
 {warnings}
 ## Before submitting, check
 
@@ -162,3 +163,36 @@ you do not understand. This folder exists so you can decide.
 
 def mark_complete(folder: Path) -> None:
     (folder / INCOMPLETE).unlink(missing_ok=True)
+
+
+def memory_line(result: AttemptResult) -> str:
+    """The README's "Peak memory" cell. For gp it names both figures, because each alone misleads:
+    `peak_mem_bytes` is the driver's reading of gp's stack *between terms* (8 MiB for attempts #741 and
+    #886, whose jobs peaked near 5 GiB and the second of which died of a stack overflow), and the job's
+    peak includes the stack gp reserves up front, so it is an upper bound and not what the program used."""
+    stack = f"{result.peak_mem_bytes / 2**20:.0f} MiB"
+    if result.program.language != "gp":
+        return stack
+    return (f"{stack} of gp stack between terms (the driver's figure: what a term needed while it was being "
+            f"computed is not in it); the whole job peaked at {result.run.peak_mem_bytes / 2**20:.0f} MiB, "
+            "which includes the stack gp reserves up front")
+
+
+def searched_line(result: AttemptResult) -> str:
+    """The README's "Searched to" row, for a predicate run only (elsewhere the loop variable is not the
+    term, and the row is the empty string). It says how far the scan is *reported* to have reached, or
+    that nothing says: the driver reports after each block of candidates, and a run of a slow predicate
+    can end before its first report. Until 2026-12-08 the README was silent either way, and "no further
+    term up to X" was claimed for such a run from nothing."""
+    if result.program.strategy != "pari:predicate":
+        return ""
+    if result.scan_reached is not None:
+        return (f"| Searched to | every k up to {result.scan_reached} was tested, by the driver's own progress "
+                "report (reported, not witnessed) |\n")
+    if result.heartbeats_ignored:
+        return (f"| Searched to | not recorded: the driver sent {result.heartbeats_ignored} progress report(s) and "
+                "none could be believed (`heartbeats_ignored` in the run's row). Nothing here says how far past the "
+                "last term the search went, so no bound on the next term can be taken from this run |\n")
+    return ("| Searched to | not recorded: the run ended before the driver's first progress report "
+            f"({pari.HEARTBEAT_BLOCK0:,} candidates). Nothing here says how far past the last term the search "
+            "went, so no bound on the next term can be taken from this run |\n")

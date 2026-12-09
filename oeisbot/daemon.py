@@ -86,6 +86,9 @@ SESSION_PICKS = config.DEFAULT_BUDGETS.session_attempt_cap
 DISK_MARGIN_BYTES = 2 * GiB
 RAM_MARGIN_BYTES = 1 * GiB
 PAUSE_S = 600.0                 # between looks at a machine that is short of disk or RAM
+# one longer run for a result a night (`Daemon.followup`): none while a follow-up row is this recent. A
+# window is at most a day long, and a second start within one night must not start a second
+FOLLOWUP_EVERY_S = 12 * 3600.0
 # stops that are the machine's or the network's doing; this many picks in a row end the night rather
 # than burn through the pool (each is a `failed` row or a skip, and none of them retires anything)
 MACHINE_FAILURES = ("launch_error", "disk_cap", "harness_error", "bfile_error")
@@ -761,7 +764,82 @@ class Daemon:
         self.beat(state="stopped", detail=why, a_number=None, session=None)
         return why
 
+    def followup(self) -> None:
+        """One longer run, once a night, for a result that stopped for lack of time (2026-12-08, the
+        user's decision: a sequence with a found term is still searched for more, one a night, at the
+        top tier's budgets). `db.followup_reviews` says which results qualify; the oldest is taken. The
+        run is an ordinary session of one named pick, so it is recorded, interrupted and recovered like
+        any other, and what it finds replaces the review's result or is recorded `superseded`
+        (`attempt._resolve`). No review's status is moved here either.
+
+        Not started when the window cannot hold the whole extension (a run cut short would only be
+        tried again), on a stale mirror (the reason tiers are not climbed on one), when a follow-up
+        row was already written in the last `FOLLOWUP_EVERY_S` (a second start in one night), or when
+        the machine is short. Nothing it does can end a night: a fault is logged, charged to the
+        sequence in hand like a session's, and the night's sessions go on."""
+        tier = self.tiers[-1]
+        budgets = tier.budgets
+        try:
+            self.poll()
+            if self.stopping.is_set():
+                return
+            waiting = db.followup_reviews(self.conn, budgets.extend_wall_s)
+            if not waiting:
+                return
+            self.wait_for_the_machine()             # as the sessions do: hold here while disk or RAM is short
+            if self.stopping.is_set():
+                return
+            since = (self.now_utc() - timedelta(seconds=FOLLOWUP_EVERY_S)).isoformat(timespec="seconds")
+            if self.conn.execute("""SELECT 1 FROM attempts WHERE started_at >= ? AND
+                                    (CASE WHEN json_valid(extra) THEN json_extract(extra, '$.followup_of') END)
+                                    IS NOT NULL LIMIT 1""", (since,)).fetchone():
+                return
+            need = start_gate_s(budgets) + budgets.extend_wall_s
+            if self.remaining_s() < need:
+                self.log(f"daemon: {len(waiting)} result(s) could use a longer run, but {max(self.remaining_s(), 0) / 60:.0f} "
+                         f"min are left in the window and one needs {need / 60:.0f}; not tonight")
+                return
+            if self.sync_is_stale():
+                self.log(f"daemon: {len(waiting)} result(s) could use a longer run, but the mirror has not synced "
+                         f"for over {STALE_SYNC_DAYS} days; not on stale data")
+                return
+            review = waiting[0]
+            a = review["a_number"]
+            self.log(f"daemon: a longer run for {a} (review #{review['id']}, a({review['first_new_index']}).."
+                     f"a({review['last_new_index']}) found with {review['prior_extend_s']:g} s), at tier {tier.name}; "
+                     f"{len(waiting) - 1} more result(s) wait their turn")
+
+            def may_start() -> bool:
+                self.in_hand = None
+                self.poll()
+                return not self.stopping.is_set() and self.machine_problem() is None
+
+            def before_attempt(a_number: str) -> None:
+                self.in_hand = a_number
+                self.beat(state="running", a_number=a_number, tier=tier.name, detail="a longer run for a result",
+                          synced_at=pulled_at(self.conn))
+
+            self.in_hand = None
+            sid = self.run_session(budgets, note=f"daemon=1 tier={tier.name} followup=review#{review['id']}",
+                                   a_numbers=[a], followup={a: int(review["id"])},
+                                   before_attempt=before_attempt, may_start=may_start,
+                                   should_stop=self.stopping.is_set, snapshot=False)
+            self.in_hand = None
+            self._note_wins_cut_short(sid)
+            # two verified runs that differ: said where the user will see it (the heartbeat's warnings,
+            # which the dashboard shows), not only in the session's log
+            from .attempt import DISAGREES
+            for row in self.conn.execute(
+                    """SELECT id, a_number, CASE WHEN json_valid(extra) THEN json_extract(extra, '$.recheck') END AS note
+                       FROM attempts WHERE session_id = ? ORDER BY id""", (sid,)):
+                if isinstance(row["note"], str) and DISAGREES in row["note"]:
+                    self.warn(f"{a}: attempt #{row['id']} {row['note'][row['note'].index(DISAGREES):]}")
+        except Exception as e:                      # noqa: BLE001 -- a night is not lost to this
+            self._session_raised(e, tier)
+            self.in_hand = None
+
     def _sessions(self) -> str:
+        self.followup()
         level = 0
         errors = 0
         stored_tonight = False
